@@ -20,6 +20,15 @@ Run the base-freshness gate at exactly two points in a change — Stage 0 (Orien
 before the push and PR (`pre-push-gates`) — and nowhere else. A stage that needs the merge-base to
 diff against obtains it without a gate.
 
+## Amendment: outbound approval walls
+
+Every push, including a backup or CI fix, and every PR creation now waits for its own
+question-tool approval. A published-branch rebase waits for approval before rewriting;
+each subsequent force push waits for a separate explicit approval naming remote commits
+replaced. These walls supersede automatic rebase/push instructions in this record.
+Phase advancement still follows the approved push and PR; `pr-later` retains its local
+committed-and-green advance condition. See [the procedure](outbound-approval.md).
+
 ## Context
 
 The gate was wired in at the start of **every** stage, and then again, independently, inside

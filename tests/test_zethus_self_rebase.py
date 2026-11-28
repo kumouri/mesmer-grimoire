@@ -90,7 +90,8 @@ class NobodyIsAskedToRebase(unittest.TestCase):
         for path in (CANONICAL, MIRROR):
             text = path.read_text(encoding="utf-8")
             (row,) = [ln for ln in text.splitlines() if ln.startswith("| 1 | STALE |")]
-            self.assertIn("Rebase it yourself, then carry on", row)
+            self.assertIn("Ask before rebasing a published branch", row)
+            self.assertIn("otherwise rebase it yourself, then carry on", row)
             self.assertIn(ANCHOR, row)
             self.assertIn("Do no stage work on a stale base", row, "a stale base is still never built on")
             self.assertNotIn("Stop", row)
@@ -128,14 +129,15 @@ class TheProcedure(unittest.TestCase):
     def test_step_0_rebases_instead_of_stopping(self):
         step0 = flat(GATES).split("0. **Check the base is fresh:**", 1)[1].split(" 1. **", 1)[0]
         self.assertIn("bring the branch up to date **yourself**", step0)
-        self.assertIn("Don't stop for it, and don't hand the rebase to the person", step0)
+        self.assertIn("Stop for published-branch rebase approval", step0)
+        self.assertIn("never hand the rebase work to the person", step0)
         self.assertIn("Exit 3", step0)
         self.assertNotIn("means stop", step0)
 
     def test_the_working_agreement_carries_the_short_form(self):
         text = flat(AGREEMENT)
         for phrase in ("bring the branch up to date **yourself**", "Never hand the rebase to the person",
-                       "Stop only when the fetch still fails after you have retried and diagnosed it", "never half-applied",
+                       "Besides approval walls, stop when the fetch still fails after you have retried and diagnosed it", "never half-applied",
                        "A stale base is not one of those: you rebase it yourself"):
             self.assertIn(phrase, text, phrase)
         self.assertNotIn("an answer, a rebase)", text)

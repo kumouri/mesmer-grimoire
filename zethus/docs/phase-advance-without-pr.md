@@ -19,6 +19,15 @@ green**. No PR is required, and no merge. Pushing the branch is allowed and pref
 but Zethus opens no PR, draft or otherwise, until the person says to. The default style is still
 `branch-per-change`, so nothing changes for a repo that doesn't choose it.
 
+## Amendment: outbound approval walls
+
+Every push, including a backup or CI fix, and every PR creation now waits for its own
+question-tool approval. A published-branch rebase waits for approval before rewriting;
+each subsequent force push waits for a separate explicit approval naming remote commits
+replaced. These walls supersede automatic rebase/push instructions in this record.
+Phase advancement still follows the approved push and PR; `pr-later` retains its local
+committed-and-green advance condition. See [the procedure](outbound-approval.md).
+
 ## Context
 
 The 2026-10-22 ruling dropped the merge gate: the next phase starts once the previous one is

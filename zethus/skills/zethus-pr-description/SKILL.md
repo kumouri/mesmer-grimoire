@@ -7,6 +7,12 @@ description: Write a pull request description with evidence — what and why, li
 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
+**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+Ask before rebasing a published branch; then ask separately before each force push, naming
+the remote commits it replaces. This overrides automatic push/rebase instructions below,
+including CI fixes, stack updates and `pr-later` backups. Follow
+[the approval procedure](../../docs/outbound-approval.md).
+
 A good description lets the reviewer read the diff already knowing what to check. It carries the
 evidence the author gathered, so the reviewer doesn't have to repeat it, and it says plainly what
 wasn't checked.
@@ -51,7 +57,7 @@ run the gating form here: freshness is checked at Stage 0 and at the gates, not 
 **A rebased branch.** If `branchModel.style` is `rebase`, or `base-freshness` reported the upstream
 as *rewritten since the last push* at the gates, or you rebased the branch yourself at a freshness
 checkpoint ([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), the
-branch has been rebased. Push it with
+branch has been rebased. Ask for that specific force push, naming remote commits replaced; on approval, push it with
 `git push --force-with-lease`, never a plain `--force`. Then, in the PR body (under *What*), and in
 a PR comment if the PR already exists, say:
 
@@ -92,7 +98,8 @@ Delete any other heading that is empty.
 
 ## Step 3: open it — don't merge it
 
-Push the branch and open the PR against this branch's base (step 1), or, for a stacked phase, against
+Ask for the exact push, wait, then push. Separately ask for PR creation, giving its title, base
+and that it will not merge. Wait, then open the PR against this branch's base (step 1), or, for a stacked phase, against
 the previous phase's branch; name that PR under *Stacked on*, since this one merges after it. **Don't merge it, even if you can.** A person merges, and only when CI is green on the exact
 head commit they reviewed. If you push again after review, say so in a comment: the approval
 covered the earlier commit. The push is what lets the next phase start; the merge is the team's to
@@ -108,8 +115,7 @@ If `branchModel.style` is `pr-later`, this stage opens **no PR**, and no draft P
 ([why](../../docs/phase-advance-without-pr.md)). The repo is one where an open PR draws attention
 before the team wants it. For each phase:
 
-- **Push the working branch** as a backup once the pre-push gates are green, unless the person said
-  not to push. Pushing a branch opens nothing.
+- **Push the working branch** as a backup once the pre-push gates are green, only after approval for that exact push. Pushing a branch opens nothing.
 - **Write the body anyway, into the spec, not GitHub.** The phase's *As built* list carries what
   steps 1 and 2 would put in a PR: the deviations, the gate table, the tests and what they prove,
   what wasn't checked, and any rebase onto `origin/<base>`.

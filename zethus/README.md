@@ -14,6 +14,12 @@ Nothing in it is specific to one organization.
 
 ## The procedure
 
+Every push and PR creation waits for its own question-tool approval. Force pushes
+(including leases) require explicit approval naming the remote commits replaced;
+rebasing a published branch requires approval before rewriting. These walls override
+the keep-going rules, including CI fixes and `pr-later` backups. See the
+[approval procedure, hook protocol and reinstall notes](docs/outbound-approval.md).
+
 ```mermaid
 flowchart LR
     O["0 · Orient<br/><i>fresh base · survey its gates</i>"] --> R["1 · Research<br/><i>facts cited to file:line</i>"]
@@ -57,8 +63,8 @@ same turn, and every stage's skill names that next action. That includes the ste
 where recording the ADRs and checking those doc edits finish Stage 2 and Phase 0 starts. It ends a
 turn only at a listed stop: an approval wall (sign-off, a decision, a merge), a question it can't
 answer with a citation, a failed fetch or a rebase conflict it can't decide, a failure it couldn't
-resolve, a refusal, a question answered, or the goal complete. A stale base is not a stop: it
-rebases the branch itself and carries on. Nor is any job it can do with its own tools: it runs,
+resolve, a refusal, a question answered, or the goal complete. A stale base is rebased by the
+agent, after approval if published. Nor is any job it can do with its own tools: it runs,
 installs, regenerates and fixes those itself, red CI on its own PR included, and stops for you only
 at what only you can give, named exactly ([do the work yourself](docs/do-the-work-yourself.md)). A finished phase, a commit or a green gate is progress, not a stop: it keeps
 going through everything it can do, gathers every wall it reached and presents them together, and
@@ -109,7 +115,7 @@ doesn't block the work. A pushed phase is marked *in review* in the spec, never 
 On a busy, closely watched repo where a PR shouldn't open yet, `branchModel.style: "pr-later"`
 drops the PR gate too: the next phase starts once the previous one is committed on the working
 branch with every local gate green. The branch is pushed as a backup, but no PR opens, not even a
-draft, until you say so; the spec marks those phases *on branch* or *committed*, never *in review*.
+draft, until you say so; every backup push also requires its own approval. The spec marks those phases *on branch* or *committed*, never *in review*.
 See [the next phase can start with no PR open](docs/phase-advance-without-pr.md) and
 [Branch models](#branch-models).
 
@@ -675,7 +681,7 @@ Zethus assumes nothing about how long a branch lives. It insists only that the b
 | Spec says | `in review (PR #n)`, then `merged (PR #n)` | The same | `on branch (<sha>)` once pushed, `committed (<sha>)` while local; `in review` only once the PR opens |
 | Diff base | `origin/<base>...HEAD`; for a stacked phase, `origin/<previous-phase>...HEAD` | The merge-base with the freshly fetched `origin/<base>`, never a local ref | The same as `rebase` |
 | Merging | A person merges the stack bottom-up, when their process allows; GitHub retargets the next PR to `<base>` | A person merges the one PR, when the feature is done | The same as `rebase`, once the PR exists |
-| After a rebase | Rebase the stack from its top with `git rebase --update-refs origin/<base>`; push each branch with `--force-with-lease` | Push with `--force-with-lease`; the PR body names the new base | Push with `--force-with-lease` if it was pushed; the spec's *As built* list names the new base |
+| After a rebase | Ask before a published-stack rebase; after gates, ask separately before each force push with `--force-with-lease` | Ask before each force push with `--force-with-lease`; the PR body names the new base | Ask before each force push with `--force-with-lease` if published; the spec's *As built* list names the new base |
 
 No style waits for a merge to start the next phase. See
 [the next phase starts on push](docs/phase-advance-on-push.md) for why, and for a stack whose lower
@@ -701,10 +707,10 @@ diff against gets it from `--merge-base-only`, which prints that one line and al
 Raise `branchModel.maxBehind` only as a recorded decision; the default of `0` means any commit
 behind is caught at the checkpoint.
 
-When a checkpoint finds the branch stale, the agent brings it up to date itself and carries on: it
+When a checkpoint finds the branch stale, the agent asks before rewriting published branches, then
 rebases onto `origin/<base>` (`--update-refs` for a stack), resolves conflicts keeping both sides'
-intent, re-runs the check and the gates, and pushes a rewritten branch with `--force-with-lease`,
-saying so in the PR. It stops only when the fetch still fails after it has retried and diagnosed
+intent, re-runs the check and the gates, and asks separately for the exact force push with
+`--force-with-lease`, saying so in the PR. Besides approval walls, it stops when the fetch still fails after it has retried and diagnosed
 it (naming the credential or access it needs), or when a conflict needs a decision the
 spec and the diff can't make; it then names the hunk and why, with the rebase paused cleanly or
 aborted ([the steps](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date),
@@ -778,12 +784,12 @@ in its replies wherever `todo` isn't available (see [Seeing the plan](#seeing-th
 
 **The limit of enforcement.** Copilot now has a blocking hook: a `preToolUse` hook in
 `.github/hooks/*.json` can deny a tool call on the Copilot CLI and the cloud agent
-([hooks configuration][gh-hooks], checked October 2026). This kit doesn't install one yet, so the
-agent enforces the process through its instructions, its stage gates and its refusal table. The scripts give each stage an objective exit condition: an exit code
-is harder to talk around than a sentence. Merging is protected by your platform's branch
-protection, not by this kit. A hook can't hold the turn-level rules either: a
-`userPromptSubmitted` hook's output is dropped, and whether `agentStop` can hold a turn open is
-unverified ([never stop silently](docs/never-stop-silently.md#why-no-hook)).
+([hooks configuration][gh-hooks]). The plugin now registers a pre-tool approval guard
+and a post-tool question-result recorder in both layouts; see
+[what it enforces and where it cannot](docs/outbound-approval.md#enforcement-limits-and-installation).
+Non-plugin installs still receive prose rules only. Merging remains protected by the
+platform's branch protection and the never-merge rule. The existing stop guard remains
+separate ([never stop silently](docs/never-stop-silently.md#why-no-hook)).
 
 ## Modernization extensions
 

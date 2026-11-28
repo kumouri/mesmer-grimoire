@@ -54,11 +54,12 @@ freshly fetched base), ``"rebase"`` (one long-lived branch, kept rebased onto th
 ``docs/phase-advance-without-pr.md``). Every style runs the same check; only the steps for catching
 up differ, and a ``pr-later`` branch has no PR body to note a rebase in, so the spec records it.
 
-**A STALE result is not handed to a person.** The agent that runs this brings the branch up to date
-itself and carries on, so the STALE line says what it is about to do, not what someone should do:
+**A STALE result is not handed to a person.** The agent asks before rewriting a published branch,
+then brings it up to date itself. The STALE line describes the procedure:
 rebase onto ``<remote>/<base>``, resolve any conflicts, re-run this check, re-run the gates if work
-was already written, and push a rewritten branch with ``--force-with-lease``. The full procedure is
-"Bring a stale branch up to date" in ``skills/pre-push-gates/SKILL.md``. Only a failed fetch (exit
+was already written, and ask separately before a force push with ``--force-with-lease``.
+The full procedure is "Bring a stale branch up to date" in ``skills/pre-push-gates/SKILL.md``.
+Besides these approval walls, a failed fetch (exit
 3), or a conflict the spec and the diff can't settle, stops the work, and a failed fetch only once
 the agent has retried and diagnosed it and what's left is access only the person holds ("When the
 fetch fails", same skill). The NO ANSWER line says that, too.
@@ -448,7 +449,7 @@ def report(f: Freshness, fetched: bool) -> list[str]:
     if f.upstream is not None:
         where = ("the spec's As built list (no PR is open)" if f.style == "pr-later"
                  else "the PR")
-        state = (f"rewritten since the last push: push with --force-with-lease and say in {where} "
+        state = (f"rewritten since the last push: ask for specific force-push approval, then push with --force-with-lease and say in {where} "
                  "that it was rebased" if f.rewritten else "contained in HEAD")
         lines.append(f"  upstream {f.upstream} — {state}")
     for parent in f.parents:
@@ -476,21 +477,22 @@ def stale_plan(f: Freshness) -> list[str]:
     rebase = f"git rebase --onto {f.ref} {f.onto[:12]}" if f.onto else f"git rebase {f.ref}"
     if f.style == "rebase":
         how = (f"{rebase} (--update-refs if branches are stacked on it), resolve any "
-               f"conflicts, re-run the gates, then git push --force-with-lease and say in the PR "
+               f"conflicts, re-run the gates, then ask for force-push approval before "
+               f"git push --force-with-lease and say in the PR "
                f"body that it was rebased")
     elif f.style == "pr-later":
         how = (f"{rebase} on the working branch, resolve any conflicts, re-run the gates, "
-               f"then git push --force-with-lease if the branch was pushed; no PR is open, so note "
+               f"then ask for force-push approval before git push --force-with-lease if the branch was pushed; no PR is open, so note "
                f"the rebase in the spec's As built list, and open no PR for it")
     else:
         onto = f" with {rebase}" if f.onto else ""
         how = (f"rebase onto {f.ref}{onto} (a stack from its top with --update-refs), or cut a "
                f"fresh branch from it and move the work across; resolve any conflicts, re-run "
                f"base-freshness to confirm, and re-run the gates if work was already written")
-    return [
+    return ["Approval wall: ask before rebasing any published branch; ask separately before every push, naming remote commits replaced for a force push.",
         f"STALE — {f.behind} commit(s) behind {f.ref}. Bringing the branch up to date now, before "
         f"any other work: {how}.",
-        "  then carry on. Stop only for a conflict the spec and the diff can't settle: name the "
+        "  then carry on. Stop at each approval wall, and for a conflict the spec and the diff can't settle: name the "
         "hunk and why, with the rebase paused cleanly or aborted, never half-applied "
         "(pre-push-gates: Bring a stale branch up to date).",
     ]

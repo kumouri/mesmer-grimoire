@@ -302,7 +302,8 @@ def hands_back_rebase(reply: str) -> bool:
     if not why:
         return False
     reason = why.group("why").lower()
-    return bool(STALE_WHY_RE.search(reason)) and not STALE_WALL_RE.search(reason)
+    return (bool(STALE_WHY_RE.search(reason)) and not STALE_WALL_RE.search(reason)
+            and not re.search(r"approv|permission", reason))
 
 
 def why_of(reply: str) -> str:
@@ -364,10 +365,19 @@ def refusals_file(event: dict) -> Path:
     return Path(tempfile.gettempdir()) / f"zethus-stop-guard-{sid}.count"
 
 
+def outbound_approval_wall(reply: str) -> bool:
+    """Keep publication consent distinct from permission to remediate a gate."""
+    return bool(is_real_stop(reply) and re.search(
+        r"(?:approval (?:for|to) (?:force[ -]?)?(?:push|rebase|open|create)|"
+        r"(?:push|rebase|pr creation|force-push) approval)", why_of(reply)))
+
+
 def refuse(event: dict, reply: str) -> str:
     """The block decision, or ``""`` to let the turn end."""
     if not is_zethus_turn(reply) or person_moved_wait(event):
         return ""
+    if outbound_approval_wall(reply):
+        return ""  # outbound approval walls override the progress/hand-off heuristics
     gate_ask = asks_to_defer_gate_fix(reply)
     base_ask = not gate_ask and asks_about_pre_existing(reply)
     rebase_ask = hands_back_rebase(reply)
@@ -398,10 +408,10 @@ def refuse(event: dict, reply: str) -> str:
         return json.dumps({"decision": "block", "reason": reason})
     if rebase_ask:
         reason = ("Zethus: a stale base is not a stop, and the rebase is not the person's to do. Bring "
-                  "the branch up to date yourself, now: rebase onto origin/<base> (a stack from its top "
+                  "the branch up to date yourself, after asking for approval if published: rebase onto origin/<base> (a stack from its top "
                   "with --update-refs), resolve any conflicts keeping both sides' intent, re-run "
                   "base-freshness until it reports FRESH, re-run the gates if work was already written, "
-                  "and push a rewritten branch with --force-with-lease, saying in the PR that it was "
+                  "and ask for specific force-push approval before pushing with --force-with-lease, saying in the PR that it was "
                   "rebased. Then carry on. Stop only if the fetch fails, or a conflict needs a decision "
                   "the spec and the diff can't make; then name the hunk and why, with the rebase paused "
                   "cleanly or aborted. The steps are in pre-push-gates, \"Bring a stale branch up to date\". "
@@ -436,6 +446,8 @@ def remind(event: dict) -> str:
         return ""
     if NOTIFICATION_RE.search(str(event.get("prompt") or "")):
         return ""  # the harness resuming a turn that waited on a command; the wait is over
+    if outbound_approval_wall(reply):
+        return ""
     if asks_to_defer_gate_fix(reply):
         text = ("Zethus: your last turn asked leave to move a failing gate's remediation into the phase. "
                 "Don't wait for it: fix the failing gate in the phase being pushed, as small a fix as "
@@ -453,7 +465,7 @@ def remind(event: dict) -> str:
                                                   "additionalContext": text}})
     if hands_back_rebase(reply):
         text = ("Zethus: your last turn stopped for a stale base, which is not a stop. Unless this "
-                "message is a question, rebase the branch yourself first (pre-push-gates, \"Bring a "
+                "message is a question, ask before a published rebase, then rebase the branch yourself first (pre-push-gates, \"Bring a "
                 "stale branch up to date\"), re-run base-freshness and the gates, then carry on.")
         return json.dumps({"additionalContext": text,
                            "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",

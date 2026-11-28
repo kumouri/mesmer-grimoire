@@ -24,6 +24,22 @@
         "powershell": "python \"${PLUGIN_ROOT}/com.github.copilot/hooks/stop_guard.py\" stop",
         "timeoutSec": 10
       }
+    ],
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 \"${PLUGIN_ROOT}/com.github.copilot/hooks/approval_guard.py\" pre",
+        "powershell": "python \"${PLUGIN_ROOT}/com.github.copilot/hooks/approval_guard.py\" pre",
+        "timeoutSec": 20
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 \"${PLUGIN_ROOT}/com.github.copilot/hooks/approval_guard.py\" post",
+        "powershell": "python \"${PLUGIN_ROOT}/com.github.copilot/hooks/approval_guard.py\" post",
+        "timeoutSec": 20
+      }
     ]
   }
 }

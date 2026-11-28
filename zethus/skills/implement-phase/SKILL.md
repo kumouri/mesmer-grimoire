@@ -7,6 +7,12 @@ description: Implement exactly one phase of a signed-off spec on its own branch 
 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
+**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+Ask before rebasing a published branch; then ask separately before each force push, naming
+the remote commits it replaces. This overrides automatic push/rebase instructions below,
+including CI fixes, stack updates and `pr-later` backups. Follow
+[the approval procedure](../../docs/outbound-approval.md).
+
 Implementation is where a plan quietly turns into something else. The spec said one thing, the
 code needed another, and a decision got made inside a diff where no reviewer will see it. This
 procedure keeps each phase small and keeps its deviations visible.

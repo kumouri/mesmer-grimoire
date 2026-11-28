@@ -163,7 +163,7 @@ class TheWorkingAgreement(unittest.TestCase):
                        "Stop for the person only at what only they can give",
                        "after doing everything up to it, and name that one thing",
                        "](docs/do-the-work-yourself.md)",
-                       "Stop only when the fetch still fails after you have retried and diagnosed it"):
+                       "Besides approval walls, stop when the fetch still fails after you have retried and diagnosed it"):
             self.assertIn(phrase, text, phrase)
 
 
