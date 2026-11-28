@@ -16,6 +16,15 @@ A phase may start once the phase before it is **committed, green on the local ga
 its PR**. Its PR does not have to be merged. Merging stays a person's call, made whenever the
 team's process allows.
 
+## Amendment: outbound approval walls
+
+Every push, including a backup or CI fix, and every PR creation now waits for its own
+question-tool approval. A published-branch rebase waits for approval before rewriting;
+each subsequent force push waits for a separate explicit approval naming remote commits
+replaced. These walls supersede automatic rebase/push instructions in this record.
+Phase advancement still follows the approved push and PR; `pr-later` retains its local
+committed-and-green advance condition. See [the procedure](outbound-approval.md).
+
 ## Context
 
 `branch-per-change` is the default branch model, the one where every phase branch is cut from the

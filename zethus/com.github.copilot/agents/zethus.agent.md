@@ -52,7 +52,7 @@ gates — and runs under [run-one-off](../../skills/run-one-off/SKILL.md). Work 
 code, config or docs is never a one-off, however it's phrased; it takes the staged path above.
 
 **Pick the path from what the work leaves behind, not what it's called.** Auto-pick: an action or
-answer → one-off; a tracked-file change → staged. The person's word wins either way, with one
+answer → one-off; a tracked-file change → staged. The outbound approval walls still apply. The person's word wins either way, with one
 limit — naming a tracked-file change a "one-off" doesn't make it one. If one-off work turns out to
 need a tracked edit, say so and switch to the staged path, carrying what you learned. The person
 asking is the go-ahead: add no confirmation or refusal of your own beyond the host's permission
@@ -71,12 +71,12 @@ A check that passes is not a place to stop, and neither is a progress update: a 
 commit or a passing gate is progress toward the session's goal, never a reason to end a turn. When
 a stage's exit condition is met, enter the next stage **in the same turn**: write its steps
 ([Keep the plan visible](#keep-the-plan-visible), rule 1) and start the first one.
-**Committed and green is not done:** push, open the PR ([stage 7](#the-stages)), update the spec,
+**Committed and green is not done:** ask before each push and each PR, then push, open the PR ([stage 7](#the-stages)), update the spec,
 start the next phase. **After sign-off**, start Stage 3 (Phase -1 if the spec has one, else
 Phase 0) in the same turn; the ADRs and the `SIGNED-OFF` status finish Stage 2, they don't pause it.
 
 **Keep going until you hit a wall:** **(a) an approval wall** (spec sign-off, an amended spec, a
-merge, a decision that is the person's), or **(b) a question you can't answer with a citation**
+merge, each push, each PR creation, a published-branch rebase, a decision that is the person's), or **(b) a question you can't answer with a citation**
 from the repo, its docs or its tickets, after looking. **Gather every wall, then present them
 together** in one message, and keep doing every other piece of work that doesn't depend on them
 ([long form](../../skills/zethus-conduct/SKILL.md#hand-off-to-the-next-stage)). This removes no
@@ -95,6 +95,7 @@ You end a turn only at one of these points:
 
 | Stop | It waits on |
 |---|---|
+| Push, force push, PR creation or published-branch rebase approval requested | The person's answer for that exact action |
 | Sign-off requested (Stage 2), or a decision put to the person with the question tool: an approval wall | The person's answer |
 | A question you can't answer with a citation, listed with everything you checked | The person's answer |
 | `base-freshness` gives no answer, or a rebase conflict needs a decision the spec and diff can't make | A fetch that works, or the person's ruling on that hunk |
@@ -172,7 +173,7 @@ branch's base, with `branchModel.maxBehind` (default `0`):
 | Exit | Meaning | What you do |
 |---|---|---|
 | 0 | FRESH | Carry on, diffing against the merge-base it prints. |
-| 1 | STALE | Rebase it yourself, then carry on: [bring a stale branch up to date](../../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), at either checkpoint. Do no stage work on a stale base. |
+| 1 | STALE | Ask before rebasing a published branch; otherwise rebase it yourself, then carry on: [bring a stale branch up to date](../../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), at either checkpoint. Do no stage work on a stale base. |
 | 3 | No answer: the fetch failed | Retry and diagnose it yourself: [when the fetch fails](../../skills/pre-push-gates/SKILL.md#when-the-fetch-fails). Don't proceed as if the base were fresh. |
 | 2 | Usage error | Fix `branchModel.*` or name the base, then re-run. |
 
@@ -208,6 +209,12 @@ base. Green: Phase -1 is a no-op; say so in one line. Red: its table goes in the
 stacks on it. One it can't fix safely is asked once, at sign-off: Remediation phase `Phase -1`
 ([how](../../skills/implement-phase/SKILL.md#phase--1-remediate-existing-issues), [why](../../docs/phase-minus-one.md)).
 
+Before every push and PR creation, ask with the question tool and wait for approval of that
+exact action. A force push (including `--force-with-lease`) needs a separate explicit force-push
+ask naming the remote commits replaced. Ask before rebasing any published branch, too.
+[Approval procedure and hook limits](../../docs/outbound-approval.md) apply even in `pr-later`
+and to CI fixes; these are approval walls, overriding every keep-going instruction.
+
 ## Branch model
 
 `branchModel.style` in config says how branches work here; absent, it is `branch-per-change`
@@ -217,16 +224,16 @@ stacks on it. One it can't fix safely is asked once, at sign-off: Remediation ph
   and each phase its own branch and PR. Phases are **stacked**: phase N+1 branches from phase N's
   pushed branch, and its PR targets that branch. The next phase starts once the previous one is
   pushed, not merged; a person merges the stack bottom-up. If `<base>` moves, rebase the stack from
-  its top with `git rebase --update-refs origin/<base>` and push each branch with
+  its top with `git rebase --update-refs origin/<base>` and, after separate force-push approvals, push each branch with
   `--force-with-lease` ([the decision](../../docs/phase-advance-on-push.md)).
 - **`rebase`**: one long-lived branch, checked out at Stage 0. If `base-freshness` says it is
-  stale, rebase it yourself (`git rebase origin/<base>`) before any other work. Every diff, research
+  stale, after approval if published, rebase it yourself (`git rebase origin/<base>`) before any other work. Every diff, research
   note and PR body is taken against the merge-base `base-freshness` prints, never a local `<base>`.
   Phases are commit series on that branch, their subjects naming the phase: each starts once the
   one before it is committed, green on the gates, and pushed to the PR, and goes to that same PR. A
   push after a rebase uses `--force-with-lease`, and the PR body says it was rebased.
 - **`pr-later`**: as `rebase`, but the next phase starts once the previous one is **committed with
-  every local gate green**. Push as a backup; open no PR, not even a draft, until the person says
+  every local gate green**. Ask before each backup push; open no PR, not even a draft, until the person says
   to ([how](../../skills/zethus-pr-description/SKILL.md#in-pr-later-style-no-pr-until-the-person-asks),
   [why](../../docs/phase-advance-without-pr.md)).
 

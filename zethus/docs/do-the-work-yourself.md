@@ -19,6 +19,15 @@ an approval (a merge, a write outside the repo, anything destructive), a credent
 hold, or physical presence. Before that stop it does everything up to it, and the stop names the
 one thing left.
 
+## Amendment: outbound approval walls
+
+Every push, including a backup or CI fix, and every PR creation now waits for its own
+question-tool approval. A published-branch rebase waits for approval before rewriting;
+each subsequent force push waits for a separate explicit approval naming remote commits
+replaced. These walls supersede automatic rebase/push instructions in this record.
+Phase advancement still follows the approved push and PR; `pr-later` retains its local
+committed-and-green advance condition. See [the procedure](outbound-approval.md).
+
 ## Context
 
 The day before, the agent had been stopping at a stale base to ask the person to rebase, when it

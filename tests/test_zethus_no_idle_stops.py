@@ -58,7 +58,7 @@ class RulePresent(unittest.TestCase):
         text = flat(prompts()["working agreement"])
         for phrase in ("never a stop", "progress update never ends a turn", "approval wall",
                        "can't answer with a citation", "present all of those together",
-                       "unpushed means push"):
+                       "unpushed means prepare the push approval question"):
             self.assertIn(phrase, text)
 
     def test_the_stop_table_names_both_walls_and_the_goal(self):

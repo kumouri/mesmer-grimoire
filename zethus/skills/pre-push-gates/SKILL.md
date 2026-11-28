@@ -7,6 +7,14 @@ description: Run every lint, build and test gate CI would run, locally on the wo
 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
+**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+The push question names the branch, remote, commits going up and gate result; recommend
+**Push** when green, and offer **Hold**. One answer covers one push, including retries.
+Ask before rebasing a published branch; then ask separately before each force push, naming
+the remote commits it replaces. This overrides automatic push/rebase instructions below,
+including CI fixes, stack updates and `pr-later` backups. Follow
+[the approval procedure](../../docs/outbound-approval.md).
+
 CI's job is to show that a different machine agrees with yours. It shouldn't be where you first
 find out a gate is red. Every red found in CI after a push costs a round trip that a local run
 would have saved, and it tells the reviewer the author didn't check.
@@ -25,7 +33,7 @@ red. The run that clears the push starts after the last edit, on the exact tree 
    Gates run on a stale base check a tree that won't be the one that merges, and the PR describes
    a diff against a base that has moved. Exit 1 (STALE) means bring the branch up to date
    **yourself**, now, with [the procedure below](#bring-a-stale-branch-up-to-date), then go on to
-   step 1. Don't stop for it, and don't hand the rebase to the person. Exit 3 means the fetch
+   step 1. Stop for published-branch rebase approval; never hand the rebase work to the person. Exit 3 means the fetch
    failed and freshness is unknown, so don't treat the base as fresh: retry and diagnose it
    yourself ([when the fetch fails](#when-the-fetch-fails)). It is a stop only once what is left
    is something only the person can give, such as a credential or network access.
@@ -47,9 +55,9 @@ red. The run that clears the push starts after the last edit, on the exact tree 
 
    | Exit | Verdict | What you do |
    |---|---|---|
-   | 0 | `GREEN — every gate ran and passed` | Push. |
+   | 0 | `GREEN — every gate ran and passed` | Prepare the push question; recommend Push, then wait. |
    | 1 | `RED — fix before pushing: …` | Fix it **in this phase**, with the smallest change that turns it green, even if the plan scheduled that gate's remediation for a later phase, and without asking first. Say in the phase's report that it was pulled forward and why. The failing gate's output tail is printed below the table. Don't push. |
-   | 4 | `GREEN except gate(s) the approved plan lets stay red` | The person approved a `push-red` ruling for those gates in the spec's *Gate remediation* table. Push, and say in the PR which gates are red and where the ruling is. |
+   | 4 | `GREEN except gate(s) the approved plan lets stay red` | The person approved a `push-red` ruling for those gates in the spec's *Gate remediation* table. Ask before pushing, and say in the PR which gates are red and where the ruling is. |
    | 3 | `GREEN on what ran, but N gate(s) NOT checked` | A `SKIP` gate: install the missing toolchain yourself (the repo's wrapper, its version manager, or the package manager) and re-run. A `MANUAL` gate: the script ran its command and printed the output; judge that output against the gate's `expect` yourself and give your verdict, with the output, in the PR's *Evidence*. Only a gate this machine really can't run goes under *What was not checked*, with why. |
    | 2 | No gates found / usage error | Configure `gates.steps` yourself, starting from the CI workflow's steps. No gates is not a green run. |
 
@@ -81,6 +89,9 @@ commands below, in every style:
 - **`RETARGET`**: the parent has merged, so the base is now the next one up the chain. Rebase onto
   that, retarget the PR to it (`gh pr edit --base <base>`; in `pr-later`, note it in the spec), and
   offer once to remove the stale `branchModel.bases` entry.
+
+Before touching any published branch (every affected branch in a stack), ask for rebase approval,
+naming the remote tips and commits that would be rewritten. No answer means no rebase.
 
 1. **Keep uncommitted work safe.** `git stash push --include-untracked`, and `git stash pop` after
    the rebase. A pop that conflicts is resolved like any other conflict (step 3).
@@ -115,15 +126,15 @@ commands below, in every style:
    checkpoint, and at Stage 0 when resuming a branch with commits of its own), run
    `run-local-gates` again on the rebased tree: a green run from before the rebase cleared a tree
    that no longer exists. Take diffs, research notes and the PR body against the new merge-base.
-7. **Push with a lease, and say it was rebased.** A branch that was already pushed has been
+7. **Ask for that specific force push, then push with a lease, and say it was rebased.** A branch that was already pushed has been
    rewritten: push it (each branch of a stack) with `git push --force-with-lease`, never a plain
    `--force`. The PR body says it was rebased, onto what, and which conflicts you resolved and how
    ([zethus-pr-description](../zethus-pr-description/SKILL.md)).
 
 Then carry on where you were: at Stage 0, the next stage; here, step 1. A stale base stops the
-turn in only two cases: exit 3 (the fetch failed, so there is nothing to rebase onto), and a
+turn also for an approval wall, besides these two cases: exit 3 (the fetch failed, so there is nothing to rebase onto), and a
 conflict you can't decide (step 4). The number of commits behind, a conflict you can resolve, and a
-force-push of the branch you are working on are not stops.
+force-push of the branch you are working on require the approval walls above.
 
 ## Keep a chain of bases in sync
 

@@ -491,7 +491,7 @@ class BaseFreshness(TempRepo):
         code, out = self.check()
         self.assertEqual(code, 1, out)
         self.assertIn("git rebase origin/develop (--update-refs", out)
-        self.assertIn("re-run the gates, then git push --force-with-lease and say in the PR body "
+        self.assertIn("re-run the gates, then ask for force-push approval before git push --force-with-lease and say in the PR body "
                       "that it was rebased", out)
 
         self.git(self.work, "rebase", "-q", "origin/develop")

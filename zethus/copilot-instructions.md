@@ -22,8 +22,8 @@ or ask. Never guess one.
 - A finished phase, a commit or a green gate is progress, never a stop, and a progress update never
   ends a turn. Keep going through everything you can do until the goal is complete or you reach an
   approval wall or a question you can't answer with a citation; then present all of those together
-  and carry on with any unblocked work. Committed and green but unpushed means push, open the PR and
-  start the next phase (in `pr-later` style: push and start the next phase, with no PR).
+  and carry on with any unblocked work. Committed and green but unpushed means prepare the push approval question;
+  wait before pushing. Ask separately before opening each PR. These are approval walls.
 - A command you started that is still running in the background is not a stop. If you need its
   result, wait by blocking on the harness's output read with its longest delay (`read_powershell`
   with `delay: 600` on the Copilot CLI), repeating until it exits, without narrating each wait.
@@ -38,7 +38,7 @@ or ask. Never guess one.
   hold), after doing everything up to it, and name that one thing
   ([why](docs/do-the-work-yourself.md)).
 - End a turn only to wait on the person (sign-off, a decision, an answer), on a blocker you can't
-  clear, on a command the person moved to the background, or because the work is done. A stale base is not one of those: you rebase it yourself. Whenever you end one, its last lines say where you
+  clear, on a command the person moved to the background, or because the work is done. A stale base is not one of those: you rebase it yourself, after approval if published. Whenever you end one, its last lines say where you
   stopped, what's next and why.
 
 ## Independent work runs at the same time
@@ -100,10 +100,10 @@ or ask. Never guess one.
   points staleness costs something, and only those: **Stage 0 (Orient)**, before any work, and
   **immediately before a push or PR** (`pre-push-gates`). If it reports STALE (more than
   `branchModel.maxBehind` commits behind, default 0), bring the branch up to date **yourself**
-  before doing anything else, and carry on: rebase onto `origin/<base>` (`--update-refs` for a
+  after approval if published, before doing anything else, and carry on: rebase onto `origin/<base>` (`--update-refs` for a
   stack), resolve any conflicts keeping both sides' intent, re-run the check and, if work was
-  already written, the gates, and push a rewritten branch with `--force-with-lease`, saying so in
-  the PR. Never hand the rebase to the person. Stop only when the fetch still fails after you have
+  already written, the gates, and ask for the exact force push with `--force-with-lease`, saying so in
+  the PR. Never hand the rebase to the person. Besides approval walls, stop when the fetch still fails after you have
   retried and diagnosed it (then name the credential or access it needs), or when a conflict
   needs a decision the spec and the diff can't make; then name the hunk and why, with the rebase
   paused cleanly or aborted, never half-applied. The steps are in the `pre-push-gates` skill.
@@ -198,13 +198,23 @@ or ask. Never guess one.
 - **A skipped gate is not a passed gate.** Never claim a check passed if you didn't run it; write
   "not run" and say why.
 
+## Outbound approval
+
+- Before every push, PR creation and published-branch rebase, ask with the question tool and wait.
+  A push question names branch, remote, commits and gate result; recommend Push when green.
+  A PR question gives title and base and says it will not merge. One answer covers one action.
+  Force pushes, including `--force-with-lease`, need specific approval naming remote commits replaced.
+  This overrides every keep-going instruction, including CI fixes and `pr-later` backup pushes.
+  Routine execution consent is recorded in session evidence; durable policy choices still get ADRs.
+  Follow [the approval procedure](docs/outbound-approval.md), including exact action recording.
+
 ## Pull requests
 
 - Open the PR against the branch's base, or, for a phase stacked on an unmerged one, against
   that phase's branch. If `base-freshness` printed `RETARGET`, the parent merged: target the next
   base up. Its body carries evidence: the gate table, the tests
   added, and what was *not* checked (template: `<kit root>/templates/pr.md`).
-- In `pr-later` style, open no PR, not even a draft, until the person says to. Push the branch as a
+- In `pr-later` style, open no PR, not even a draft, until the person says to. Ask before pushing the branch as a
   backup, and keep the evidence in the spec's *As built* lists until the PR opens.
 - Never merge your own PR. A person merges it, and only when CI is green on the exact head commit
   they reviewed. Red or pending CI is not green.

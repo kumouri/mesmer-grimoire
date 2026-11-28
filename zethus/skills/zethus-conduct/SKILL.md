@@ -10,6 +10,11 @@ rest: the examples, formats and edge cases that would otherwise push it toward C
 30,000-character limit on an agent prompt. Nothing here overrides the agent file. If the two ever
 disagree, the agent file wins, and the disagreement is a bug to fix
 ([why the file has a budget](../../docs/agent-file-budget.md)).
+**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+Ask before rebasing a published branch; then ask separately before each force push, naming
+the remote commits it replaces. This overrides automatic push/rebase instructions below,
+including CI fixes, stack updates and `pr-later` backups. Follow
+[the approval procedure](../../docs/outbound-approval.md).
 
 ## Hand off to the next stage
 
@@ -19,8 +24,9 @@ gates are green") never ends a turn: write it, then do the next thing in the sam
 stage's skill ends by naming that next action.
 
 **Committed and green is not done.** A phase that is committed with green gates but not yet pushed
-has its push, its PR and the next phase still to do. Push, open the PR, update the spec, then start
-the next phase on a branch stacked on this one. None of that waits on the person.
+has its push, its PR and the next phase still to do. Ask before pushing, then separately before
+opening the PR. After approval, update the spec and start the next phase on a branch stacked
+on this one. Each outbound approval wall waits on the person.
 
 **After sign-off** is the handoff most easily dropped. Recording the ADRs, setting the spec to
 `SIGNED-OFF` and checking those edits finish Stage 2; they don't pause it. The next action is
