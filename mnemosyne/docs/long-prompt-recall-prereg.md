@@ -172,3 +172,37 @@ Committed **before any arm's results were read.** The instrument check had run b
 is unaffected — it uses the prior study's own window and reproduced its published numbers
 exactly (4.335 against 4.34 pairs per prompt pooled, 2.958 against 2.96 short, 6.00 against 6.00
 long, zero unexplained injections), which is what establishes that arm A0 is 0.6.0.
+
+### A2 — the judging sample is drawn per arm, not from the pooled union
+
+§5 registered a single 900-pair draw from the union of all arms, stratified by prompt length.
+The exact (unjudged) load results make that draw unusable, and the reason is the thing being
+measured: the arms differ in load by more than tenfold, so their shares of a *pooled* draw differ
+by the same factor. The union holds 7,026 distinct pairs, of which A0 contributes 6,085 and A5
+just 506 — a proportional 900-pair draw would hand A5 about 65 labels, far under the 250 the
+registration itself set as the floor for any claim.
+
+**Replacing it:** draw **up to 250 pairs per arm**, stratified half long and half short-plus-mid
+within that arm, seed `20261201`, then label the **union of those draws** — about 1,100 pairs,
+because the arms overlap heavily (A5's pairs are a 99 % subset of A3's, and A4's are wholly
+inside A0's). Each arm's precision is then estimated on a simple random sample of *its own*
+injected pairs, which is exactly the quantity precision-at-injected is defined over, and shared
+pairs are still labelled once. Nothing about the blinding, the rubric or the batch size changes.
+
+**Why 250 is enough here, where the prior study needed 500.** Precision is not a win condition
+(§6); it enters only through the yield guardrail, and the load differences it has to offset are
+large multiples rather than percentage points. For A5 to preserve A0's yield its precision must
+be about twelve times A0's; for A3, about two and a half times. Distinguishing "A5 is twelve
+times more precise" from "it is not" is a far coarser question than separating 2.5 % from 6.7 %,
+and 250 labels settle it comfortably.
+
+**A6 is dropped from judging, having turned out to be A5.** Its floor is tuned by the rule fixed
+in the harness — the smallest half-point floor holding A5's long-prompt load at or under 3.0 —
+and because A5 already sits at 0.676, that rule returns the default 0.5. A6 and A5 inject
+**identical** pair sets (verified, 506 pairs each), so A6 is reported as a null arm rather than
+judged twice. That a floor turns out to be unnecessary once the other two changes land is itself
+a finding, and it is the one §6's cheapest-mechanism preference would predict.
+
+Committed **before any pair was sampled or judged**, and before any precision number existed.
+The exact load numbers were known, which is unavoidable — they are what showed the registered
+draw to be inadequate — but no relevance label had been collected.
