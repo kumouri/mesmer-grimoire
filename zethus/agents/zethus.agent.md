@@ -102,6 +102,7 @@ You end a turn only at one of these points:
 | A question you can't answer with a citation, listed with everything you checked | The person's answer |
 | `base-freshness` gives no answer, or a rebase conflict needs a decision the spec and diff can't make | A fetch that works, or the person's ruling on that hunk |
 | A failure the [stuck-branch rule](#branch-model) and its leads didn't resolve | The person, shown the leads |
+| Something only they or an admin can grant, after you tried: access or a permission, a credential or token, SSO, VPN or network access, a 401/403 refusal | That grant |
 | A refusal from the table below | The person's next instruction |
 | You answered the person's question ([below](#the-persons-questions-come-first)) | Their answer to your offer to resume |
 | A background command outlived the wait bound, and you waited that long | The command, still running in the background |

@@ -11,7 +11,12 @@ the host sends one. It is a *Zethus turn* when the last assistant message opens 
 header line (``Stage N · …`` or ``Answering your question``). It is a *real stop* when that message
 ends with a ``Stopped at:`` line and a ``Why:`` line whose reason names a wall: sign-off, a
 decision, an answer, a failed fetch, a rebase conflict, a refusal, a stuck branch, a merge, or the
-work being done.
+work being done. A ``Why:`` that names something only the person (or an admin) can give is a wall
+too (:func:`names_human_only_wall`): access, a permission or grant, a credential or token, SSO, a
+VPN or network access, or an auth refusal (401, 403, denied, forbidden). That last case is why the
+test exists: a turn stopped at a repository read it had no permission for, said so, and the guard
+read "deny access with HTTP 403" as a progress report and pushed the model back into retrying what
+it had just shown it could not fix.
 
 Modes (the one argument):
 
@@ -146,8 +151,13 @@ HUMAN_ONLY_RE = re.compile(
 # A Why about a failed fetch. Only one that names the cause left for the person is a stop.
 FETCH_FAIL_RE = re.compile(r"\b(?:fetch(?:ing)? (?:failed|fails|error\w*)|failed to fetch"
                            r"|(?:could not|couldn't|can't|cannot) fetch|gave no answer|no answer)\b")
-FETCH_CAUSE_RE = re.compile(r"\b(?:credential\w*|tokens?|auth\w*|passwords?|permissions?|access"
-                            r"|denied|forbidden|401|403|sso|2fa|mfa|vpn|prox(?:y|ies)|network"
+# An auth refusal: a read only the person (or an admin) can open, not something a retry gets past.
+# Shared, so the cause of a failed fetch and a wall of its own stay one list instead of two.
+AUTH_REFUSAL = (r"den(?:y|ies|ied|ying)|forbidden|unauthori[sz]ed|not authori[sz]ed|401|403"
+                r"|insufficient (?:permissions?|privileges?|rights?)")
+AUTH_REFUSAL_RE = re.compile(rf"\b(?:{AUTH_REFUSAL})\b")
+FETCH_CAUSE_RE = re.compile(rf"\b(?:credential\w*|tokens?|auth\w*|passwords?|permissions?|access"
+                            rf"|{AUTH_REFUSAL}|sso|2fa|mfa|vpn|prox(?:y|ies)|network"
                             r"|offline|unreachable|dns|host)\b")
 # A done stop over red CI on the PR.
 DONE_RE = re.compile(r"\b(?:goal is complete|change is done|work is done|no further phase)\b")
@@ -249,14 +259,25 @@ def closing_lines(reply: str) -> str:
     return "\n".join(reply.strip().splitlines()[-12:])
 
 
+def names_human_only_wall(reason: str) -> bool:
+    """The reason names something only the person (or an admin) can give.
+
+    The same two patterns that already judge a hand-off and the cause of a failed fetch: access, a
+    permission or grant, a credential or token, SSO, a VPN or network access, physical presence --
+    or an auth refusal (401, 403, denied, forbidden), which is that same wall read off the wire.
+    A 403 on a read is not a retry away; it is a grant away.
+    """
+    return bool(HUMAN_ONLY_RE.search(reason) or AUTH_REFUSAL_RE.search(reason))
+
+
 def is_real_stop(reply: str) -> bool:
     tail = closing_lines(reply)
     why = WHY_RE.search(tail)
     if not (STOPPED_RE.search(tail) and why):
         return False
     reason = why.group("why").lower()
-    return any(w in reason for w in WALLS) or bool(
-        BACKGROUND_WHY_RE.search(reason) and WAITED_RE.search(tail.lower()))
+    return (any(w in reason for w in WALLS) or names_human_only_wall(reason) or bool(
+        BACKGROUND_WHY_RE.search(reason) and WAITED_RE.search(tail.lower())))
 
 
 def waits_on_background(reply: str) -> bool:

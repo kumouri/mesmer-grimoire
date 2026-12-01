@@ -114,6 +114,10 @@ Since 2026-11-10 it also refuses a stop that hands the person a job the agent ca
 install, fix or regenerate something, unless it names what only they can give; a failed-fetch
 `Why:` that doesn't name the credential or network left; and a done stop over red CI.
 
+Since 2026-11-30 it also *accepts* a `Why:` that names something only the person or an admin can
+give — access, a permission or grant, a credential or token, SSO, a VPN, or an auth refusal — as a
+wall in its own right ([addendum](#addendum-2026-11-30-a-wall-only-an-admin-can-open-is-a-stop)).
+
 Limits, stated plainly:
 
 - The hook cannot see the plan. The kit keeps it in the host's todo tool, which a hook can't read,
@@ -220,6 +224,38 @@ person moved the command and the transcript can.
 Limits: the guard knows the person-moved case by the CLI's wording, which may change between
 versions; it then falls back to the refusal, bounded at two as before. `session-review`'s "turn ended
 with a background command running" pattern still counts this stop, which is now legitimate.
+
+## Addendum, 2026-11-30: a wall only an admin can open is a stop
+
+Ceryce's report, paraphrased: a turn reached a repository read it had no permission for. It said so
+plainly, listed what it had already tried, and closed with a correct block — stopped at Stage 7,
+the next action named, and a `Why:` saying that both configured endpoints deny access with HTTP 403.
+The guard refused it as a progress point, and the agent went back to retrying the one thing it had
+just shown it could not fix.
+
+The cause was in `is_real_stop`: it accepted a `Why:` only when the reason contained one of `WALLS`
+(sign-off, approval, decision, question, citation, conflict, fetch, refusal, stuck, merge, done).
+"deny access with HTTP 403" contains none of those words. The guard already held two patterns that
+describe precisely that wall — `HUMAN_ONLY_RE`, which lists what only the person can give, and the
+auth-refusal words inside `FETCH_CAUSE_RE` — but it consulted them only to judge a hand-off or the
+cause of a failed fetch, never to recognise a stop. The wall was described in the hook and still
+invisible to it.
+
+| What changed | How |
+|---|---|
+| [`stop_guard.py`](../com.github.copilot/hooks/stop_guard.py) | `names_human_only_wall()` reuses those two patterns, with the auth-refusal words factored out of `FETCH_CAUSE_RE` as `AUTH_REFUSAL` so there is one list, not a third. `is_real_stop` accepts a `Why:` that names access, a permission or grant, a credential or token, SSO, a VPN or network access, physical presence, or an auth refusal (401, 403, denied, forbidden, unauthorized) |
+| [`zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) | One row in the stop table: something only the person or an admin can grant, after the agent tried |
+| `tests/test_zethus_access_wall.py` | The reported shape with generic names, and every refusal that has to keep working: a hand-off of the agent's own work, a bare fetch failure naming no cause, a stale-base hand-back, a pre-existing gate failure, an ask to move a gate fix into the phase, a done stop over red CI, and a background wait with no duration |
+
+Why widening `is_real_stop` is safe for those: each of them is decided by its own test in `refuse()`,
+independently of `is_real_stop`, so a stop that asks a refused question is still refused even when
+its `Why:` happens to name access. One test pins that directly.
+
+Limits: as before, the guard reads the `Why:` line, so a wall named but never reached still gets
+through — and the widened reading makes that a little cheaper (a `Why:` that merely mentions access
+ends the turn). The trade is deliberate: refusing a real wall costs more than allowing a claimed
+one, because the agent cannot act on either, and the refusal sends it back into work it has already
+proved futile.
 
 ## Options considered
 
