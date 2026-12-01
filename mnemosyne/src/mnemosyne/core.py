@@ -708,6 +708,28 @@ def empty_context(cfg: Config) -> dict:
     return ctx
 
 
+_VOCAB_CACHE = {}
+
+
+def vocab_hit(entry: str, low: str) -> bool:
+    """True when a controlled-vocabulary entry occurs in `low` as whole words.
+
+    Plain substring matching is wrong here and the damage scales with the vocabulary: a short
+    entry matches inside unrelated words, so `esp` fires on "especially", `rea` on "area", `git`
+    on "legitimate" and `nav` on "navigate". That is invisible in a demo vocabulary of long
+    compound nouns and immediate once the vocabulary includes a real store's short tags.
+    A hyphenated entry also matches its spaced form (`hyper-v` <- "hyper v")."""
+    pat = _VOCAB_CACHE.get(entry)
+    if pat is None:
+        forms = {entry.lower()}
+        if "-" in entry:
+            forms.add(entry.lower().replace("-", " "))
+        body = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+        pat = re.compile(rf"(?<![a-z0-9])(?:{body})(?![a-z0-9])")
+        _VOCAB_CACHE[entry] = pat
+    return bool(pat.search(low))
+
+
 def store_vocab(cfg: Config, lessons) -> list:
     """The controlled vocabulary a prompt is matched against: `cfg.vocab` plus every tag the
     store's own active lessons actually use.
@@ -750,8 +772,7 @@ def extract_context(cfg: Config, text: str, *, vocab=None) -> dict:
         found = set(ctx.get(cxt) or [])
         if ex.get("from") == "vocab":
             for v in use_vocab:
-                vl = v.lower()
-                if vl in low or vl.replace("-", " ") in low:
+                if vocab_hit(v, low):
                     found.add(v)
         elif ex.get("from") == "enum":
             aliases = ex.get("aliases", {}) or {}

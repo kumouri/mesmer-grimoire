@@ -228,6 +228,13 @@ axis permanently dark — while the bundled example corpus, written *to* the voc
 demonstrates perfectly. Measured on a real store: 1 of its 59 tags appeared in `config.vocab`,
 against 14 of 16 for the demo corpus.
 
+A second, quieter defect sat under this one: vocabulary entries were matched as bare
+**substrings**, so a short entry fired inside unrelated words — `esp` on *"especially"*, `rea` on
+*"area"*, `git` on *"legitimate"*, `nav` on *"navigate"*. A vocabulary of long compound nouns hides
+that; a real store's tags expose it at once, and harvesting tags without fixing it would have
+traded one noise source for another. `core.vocab_hit` matches on word boundaries, and still accepts
+a hyphenated entry's spaced form (`hyper-v` from *"hyper v"*).
+
 `core.store_vocab` therefore widens the vocabulary with **every tag the store's own active lessons
 actually use**. Given a repo, `build_recall_context` uses it, so a well-tagged lesson is reachable
 from a bare prompt and not only from an explicit `--tags`. This is self-maintaining: a new lesson's

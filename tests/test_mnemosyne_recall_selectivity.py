@@ -293,6 +293,40 @@ class TheTagsAxisFiresFromAPlainPrompt(RecallWorld):
         self.assertIn("hyper-v", vocab)
         self.assertNotIn("retired-only-tag", vocab)
 
+    def test_a_short_tag_does_not_match_inside_an_unrelated_word(self):
+        """Why the matcher is word-boundary and not substring.
+
+        The damage scales with the vocabulary: short entries match inside unrelated words, which
+        a vocabulary of long compound nouns hides and a real store's tags expose immediately.
+        Harvesting tags without this would trade one noise source for another."""
+        for entry, decoy in (("esp", "respond especially to it"),
+                             ("rea", "the area of the screen"),
+                             ("git", "a legitimate request"),
+                             ("nav", "navigate to the dialog"),
+                             ("vm", "the vmware appliance")):
+            self.assertFalse(core.vocab_hit(entry, decoy),
+                             f"{entry!r} matched inside {decoy!r}")
+
+    def test_the_same_tags_still_match_as_whole_words(self):
+        for entry, text in (("esp", "mount the esp partition"),
+                            ("rea", "run rea over the binary"),
+                            ("git", "use git to commit"),
+                            ("vm", "check the vm")):
+            self.assertTrue(core.vocab_hit(entry, text), f"{entry!r} missed in {text!r}")
+
+    def test_a_hyphenated_tag_also_matches_its_spaced_form(self):
+        self.assertTrue(core.vocab_hit("hyper-v", "enable hyper v on the host"))
+        self.assertTrue(core.vocab_hit("hyper-v", "the hyper-v host"))
+        self.assertFalse(core.vocab_hit("hyper-v", "a hypervisor"))
+
+    def test_a_short_tag_harvested_from_the_store_does_not_fire_on_a_decoy(self):
+        """End to end: the boundary rule holds through the harvest, not just in the helper."""
+        tagged = lesson("L-0001", "Mount the ESP by volume GUID",
+                        "Address the partition by its volume GUID path.", tags=["esp", "rea"])
+        self.store([tagged])
+        self.assertEqual(self.ids(self.recall("respond especially to the area of the screen")), [])
+        self.assertEqual(self.ids(self.recall("mount the esp partition")), ["L-0001"])
+
     def test_an_unreadable_store_falls_back_instead_of_failing_recall(self):
         ctx = core.build_recall_context(self.cfg, query="grab a Hyper-V thumbnail",
                                         repo=self.repo / "does-not-exist")
