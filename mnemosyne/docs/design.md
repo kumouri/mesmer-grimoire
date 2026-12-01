@@ -187,7 +187,9 @@ and scores every active lesson by weighted overlap against its `trigger`: each a
 the title/lesson/tags add a small capped bump. The sum is scaled by **confidence** (high 1.0 /
 medium 0.85 / low 0.6). Top-N above a minimum score are returned, each with its **matched
 reasons** shown, and the output capped to a character **budget** so the paste stays small.
-Deliberately transparent and debuggable — no opaque similarity score.
+Deliberately transparent and debuggable — no opaque similarity score. How much of a long prompt
+becomes the query, and how the free-text bump counts, are themselves configurable — see
+[How much of a long prompt is scored against](#how-much-of-a-long-prompt-is-scored-against).
 
 ### Three rules that keep a lexical scorer selective
 
@@ -217,6 +219,36 @@ alone had a structural consequence: `reflect` allocates the *next* id, so **the 
 sorted last in any tied block** and a lesson captured today was the least likely to be recalled.
 A capture pipeline feeding a recall engine that cannot see its newest entries is writing to
 nowhere.
+
+### How much of a long prompt is scored against
+
+The prompt-submit hook recalls against the user's whole message, and `build_recall_context` feeds
+that one string both to the free-text bump and to `extract_context`. A brief of a couple of
+thousand characters saturates both: it shares four content words with nearly every lesson, so
+every lesson pegs the keyword cap, and it names enough controlled vocabulary to fire the tags
+axis for lessons it has nothing to do with. The 0.6.0 fixes above halved the digest on short
+prompts and left long ones untouched at 6.00 injected pairs per prompt.
+
+Two mechanisms exist to address that, and **both default to off**, because they were measured and
+neither helped:
+
+- `recall.query_scope` (`full` / `edges` / `ask`) narrows the text recall scores against — the
+  query *and* the axis extraction — once a prompt exceeds `recall.query_chars` (600). Below the
+  budget every mode is the identity, so a short prompt cannot score differently. See
+  `narrow_query` in `src/mnemosyne/core.py`.
+- `recall.keyword_mode` (`capped` / `coverage`) chooses how topical overlap becomes points.
+  `capped` counts matching content words up to 4; `coverage` scores the IDF-weighted share of the
+  lesson that the query covers, scaled to the same range, which cannot saturate with query
+  length.
+
+**The measured outcome, and why the defaults are what they are:** narrowing plus coverage cuts
+the long-prompt digest ninefold, and buys no precision at all — every arm scored between 5.2 %
+and 8.0 %, none separable from the control — so it trades relevant lessons away in the same
+proportion as irrelevant ones. The full numbers, the registration they were scored against, and
+what the data points at instead are in
+[`long-prompt-recall-result.md`](long-prompt-recall-result.md). Two of its findings correct
+claims made from the smaller 0.6.0 sample: the axis channel is nearly twice as precise as the
+keyword channel (not useless), and long prompts are the *best* precision band, not the worst.
 
 ### The prompt side of a `from: vocab` axis
 

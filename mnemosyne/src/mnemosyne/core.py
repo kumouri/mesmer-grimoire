@@ -30,6 +30,7 @@ import datetime as _dt
 import errno
 import fnmatch
 import json
+import math
 import os
 import re
 import secrets
@@ -41,7 +42,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from .config import BUNDLED_DIR, Config
+from .config import BUNDLED_DIR, KEYWORD_MODES, QUERY_SCOPES, Config
 
 # ----------------------------------------------------------------------------- errors
 
@@ -156,6 +157,223 @@ def content_tokens(cfg: Config, text: str):
     stoplist (`_DEDUP_STOP`) and relies on the raw form."""
     stop = FREE_TEXT_STOPWORDS | {w.lower() for w in getattr(cfg, "stopwords", ()) or ()}
     return {t for t in _tokens(text) if t not in stop}
+
+
+# ------------------------------------------------------- narrowing a long prompt to its ask
+#
+# The prompt-submit hook recalls against the user's whole message, and that message is often a
+# brief: hundreds of words of context, evidence and prior work around a one-sentence ask. Both
+# halves of the scorer read that one string — the free-text bump tokenises it, and
+# `extract_context` scans it for axis values — and both saturate as it grows. A 2,000-character
+# brief names enough content words to reach the keyword cap against *every* lesson, and enough
+# controlled vocabulary to fire the tags axis for unrelated ones, so the digest stops
+# discriminating exactly the way it did when function words still earned points.
+#
+# So recall scores against a *narrowed* prompt. Every mode here is deterministic, single-pass and
+# model-free (this runs on every prompt), and every one is a no-op when the prompt already fits
+# the budget — which is what makes a short prompt structurally unable to change behaviour.
+
+_ASK_VERBS = frozenset((
+    "add adjust allow answer apply audit avoid back build bump cancel capture change check choose "
+    "clean clear close collect commit compare confirm connect consider convert copy correct create "
+    "cut decide delete deploy describe design diagnose disable do document double drop enable "
+    "ensure explain extend extract figure file fill find finish fix flag focus follow generate get "
+    "give go grab handle help hold implement improve include install investigate keep kill land "
+    "leave limit list load log look make mark measure merge move narrow normalise normalize note "
+    "open order pick pin plan port post prefer prove prune pull push put raise read rebase rebuild "
+    "record reduce refactor register remove rename render replace report reproduce rerun reset "
+    "resolve restore retry return review revert rewrite roll run save scope score see send set "
+    "settle ship show skip sort split start stop summarise summarize swap switch sync take teach "
+    "tell test tidy tighten trace track treat trim try tune turn update upgrade use validate "
+    "verify wait walk watch widen work write"
+).split())
+
+_ASK_DIRECTIVE = re.compile(
+    r"\b(you should|you must|you need|you'll need|please|make sure|i want|i need|i'd like|"
+    r"can you|could you|would you|let's|your job|do not|don't|never|always|instead of|"
+    r"rather than|be sure)\b", re.I)
+
+_REQUEST_HEADING = re.compile(
+    r"\b(do|todo|to-do|task|tasks|ask|asks|goal|goals|request|requests|fix|want|wanted|question|"
+    r"questions|next|deliverable|deliverables|action|actions|instruction|instructions|step|steps|"
+    r"scope|requirement|requirements|acceptance)\b", re.I)
+
+_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}\s")
+_FENCE = re.compile(r"^(```+|~~~+)")
+_BULLET = re.compile(r"^\s*([-*+]|\d+[.)])\s")
+_RULE_LINE = re.compile(r"^[-=|+_* ]{4,}$")
+
+
+def _first_word(text: str) -> str:
+    """The first alphabetic word, past any bullet, number, quote or heading marker."""
+    m = re.match(r"^[\s>#*+\-\d.)\]\[]*([A-Za-z][A-Za-z'\-]*)", text or "")
+    return m.group(1).lower() if m else ""
+
+
+def _is_evidence(lines) -> bool:
+    """True for a block that carries quoted material rather than a request.
+
+    Tables, block quotes, fenced code and bare path/URL lists are what a brief uses to *show*
+    something. They are the bulk of a long prompt and none of them is the ask."""
+    body = [l.strip() for l in lines if l.strip()]
+    if not body:
+        return True
+    if _FENCE.match(body[0]):
+        return True
+    marked = sum(1 for l in body if l.startswith(("|", ">")) or _RULE_LINE.match(l))
+    if marked >= max(1, int(0.6 * len(body))):
+        return True
+    # nothing but paths or URLs: a file list, not a sentence
+    return all(len(l.split()) <= 1 and ("/" in l or "\\" in l or "://" in l) for l in body)
+
+
+def _segments(text: str):
+    """Split free text into blocks on blank lines; returns [(text, is_evidence)].
+
+    A fenced code block stays one block however many blank lines it contains, so an embedded
+    script can never be mistaken for several asks."""
+    blocks, cur, fence = [], [], None
+    for ln in (text or "").splitlines():
+        st = ln.strip()
+        if fence is not None:
+            cur.append(ln)
+            if st.startswith(fence):
+                blocks.append(cur)
+                cur, fence = [], None
+            continue
+        m = _FENCE.match(st)
+        if m:
+            if cur:
+                blocks.append(cur)
+            cur, fence = [ln], m.group(1)[:3]
+            continue
+        if not st:
+            if cur:
+                blocks.append(cur)
+                cur = []
+            continue
+        cur.append(ln)
+    if cur:
+        blocks.append(cur)
+    out = []
+    for b in blocks:
+        txt = "\n".join(b).strip()
+        if txt:
+            out.append((txt, _is_evidence(b)))
+    return out
+
+
+def _ask_score(txt: str, idx: int, n: int, under_request_heading: bool) -> int:
+    """How much this block looks like a request rather than context."""
+    s = 0
+    if _first_word(txt) in _ASK_VERBS:
+        s += 2
+    if _ASK_DIRECTIVE.search(txt):
+        s += 2
+    if "?" in txt:
+        s += 2
+    if idx < 2 or idx >= n - 2:          # asks cluster at the top or the bottom of a brief
+        s += 1
+    if under_request_heading:
+        s += 1
+    # A list whose items start with imperatives is an ask list even when its own first line
+    # is not a verb ("Do:" / "1. Pre-register ... 2. Implement ...").
+    verbs = sum(1 for l in txt.splitlines() if _BULLET.match(l) and _first_word(l) in _ASK_VERBS)
+    if verbs >= 2:
+        s += 2
+    return s
+
+
+def _edges(text: str, budget: int) -> str:
+    """The first and last half-budget of characters, snapped to line boundaries where one is near.
+
+    The cheapest hypothesis about where an ask sits: at one end or the other. No word lists, no
+    structure assumptions — which is exactly why it is worth measuring against `_ask`."""
+    half = max(1, budget // 2)
+    head, tail = text[:half], text[-half:]
+    cut = head.rfind("\n")
+    if cut >= half // 2:
+        head = head[:cut]
+    cut = tail.find("\n")
+    if 0 <= cut <= half // 2:
+        tail = tail[cut + 1:]
+    return head.rstrip() + "\n\n" + tail.lstrip()
+
+
+def _ask(text: str, budget: int) -> str:
+    """The highest-scoring request-shaped blocks, in reading order, up to the budget.
+
+    Returns "" when no block looks like a request, so the caller can fall back."""
+    segs = _segments(text)
+    if not segs:
+        return ""
+    scored, under, n = [], False, len(segs)
+    for i, (txt, is_ev) in enumerate(segs):
+        lines = txt.splitlines()
+        if _HEADING_LINE.match(lines[0]):
+            under = bool(_REQUEST_HEADING.search(lines[0]))
+            if not "\n".join(lines[1:]).strip():
+                continue                  # a bare heading is a cue for what follows, not content
+        if is_ev:
+            continue
+        scored.append((_ask_score(txt, i, n, under), i, txt))
+    picked, used = [], 0
+    for sc, i, txt in sorted(scored, key=lambda t: (-t[0], t[1])):
+        if sc <= 0:
+            break
+        if used and used + len(txt) + 2 > budget:
+            continue
+        picked.append((i, txt))
+        used += len(txt) + 2
+        if used >= budget:
+            break
+    if not picked:
+        return ""
+    out = "\n\n".join(t for _i, t in sorted(picked))
+    # One very long block can still overrun; clamp so the budget is a real bound.
+    return _edges(out, budget) if len(out) > budget else out
+
+
+def narrow_query(cfg: Config, text, *, scope=None, budget=None) -> str:
+    """Return the part of `text` recall should score against, per the config's query scope.
+
+    A no-op for `full`, for an empty prompt, and for any prompt already within the character
+    budget — so narrowing cannot change what a short prompt recalls."""
+    t = text or ""
+    scope = (scope if scope is not None else getattr(cfg, "recall_query_scope", "full")) or "full"
+    scope = str(scope).strip().lower()
+    budget = int(budget if budget is not None else getattr(cfg, "recall_query_chars", 600))
+    if scope == "full" or budget <= 0 or len(t) <= budget:
+        return t
+    if scope == "edges":
+        return _edges(t, budget)
+    if scope == "ask":
+        return _ask(t, budget) or _edges(t, budget)
+    return t
+
+
+def content_idf(cfg: Config, lessons) -> dict:
+    """Inverse document frequency of each content token across the active lessons.
+
+    The store is the only corpus available in a hook, and it is the right one: a token shared by
+    most lessons ("test", "file") cannot tell them apart, while a token in one of them is what
+    makes that lesson findable. Used by the `coverage` keyword mode to weight an overlap by how
+    much it narrows the store."""
+    docs = []
+    for l in lessons or ():
+        if l.get("status") != "active":
+            continue
+        tags = (l.get("trigger", {}) or {}).get("tags") or []
+        docs.append(content_tokens(cfg, " ".join(
+            [l.get("title") or "", l.get("lesson") or "", " ".join(str(t) for t in tags)])))
+    n = len(docs)
+    if not n:
+        return {}
+    df = {}
+    for d in docs:
+        for t in d:
+            df[t] = df.get(t, 0) + 1
+    return {t: math.log((n + 1) / (c + 1)) + 1.0 for t, c in df.items()}
 
 
 def resolve_repo(arg_repo=None) -> Path:
@@ -809,6 +1027,40 @@ def _confidence_rank(cfg: Config, lesson: dict) -> float:
     return cfg.confidence.get(lesson.get("confidence", "medium"), 0.85)
 
 
+KEYWORD_MAX = 4          # the most a free-text overlap can earn, in units of cfg.query_weight
+
+
+def _keyword_points(cfg: Config, kw, hay, tagvals, ctx: dict) -> float:
+    """Turn a topical overlap into points, per the config's keyword mode.
+
+    `capped` is a count of matching content words, capped at `KEYWORD_MAX`. Its defect is that
+    the cap is reachable: a long prompt shares four content words with nearly every lesson, so
+    every lesson ties at the ceiling and the overlap stops ranking anything — the same failure
+    function words caused before 0.6.0 filtered them, arriving by a different route.
+
+    `coverage` asks instead *what share of this lesson the query actually covers*, weighting each
+    token by its inverse document frequency across the store so a token unique to one lesson
+    counts for more than one every lesson shares. It is scaled to the same `[0, KEYWORD_MAX]`
+    range, so `recall.min_score` and the axis weights keep their meaning — and because it is a
+    ratio, it cannot saturate just because the query got longer."""
+    if getattr(cfg, "recall_keyword_mode", "capped") != "coverage":
+        return float(min(len(kw), KEYWORD_MAX))
+    # Compare like with like: `kw` has the lesson's own tag values removed (those are the tags
+    # axis's business), so the denominator must drop them too or coverage could never reach 1.
+    pool = set(hay) - set(str(x).lower() for x in (tagvals or ()))
+    if not pool:
+        return 0.0
+    idf = ctx.get("idf") or {}
+
+    def weigh(tokens):
+        return sum(idf.get(t, 1.0) for t in tokens)
+
+    total = weigh(pool)
+    if total <= 0:
+        return 0.0
+    return KEYWORD_MAX * min(1.0, weigh(set(kw) & pool) / total)
+
+
 def score(cfg: Config, lesson: dict, ctx: dict):
     """Return (score, matched_reasons[]) for a lesson against a recall context, axis-driven."""
     parts = score_parts(cfg, lesson, ctx)
@@ -878,7 +1130,7 @@ def score_parts(cfg: Config, lesson: dict, ctx: dict) -> dict:
         kw = q & hay
         kw -= set(x.lower() for x in tagvals)
         if kw:
-            s += cfg.query_weight * min(len(kw), 4)
+            s += cfg.query_weight * _keyword_points(cfg, kw, hay, tagvals, ctx)
             why.append("keywords:" + ",".join(sorted(kw)[:4]))
 
     # No floor for an untriggered lesson. A lesson that matched no axis, no stage and no topical
@@ -1336,6 +1588,12 @@ def recall(cfg: Config, repo: Path, ctx: dict, top=None, min_score=None, bump=Tr
     top = cfg.recall_top if top is None else top
     min_score = cfg.recall_min_score if min_score is None else min_score
     lessons, tier, _origin, _src = load_federated(cfg, repo, pull_remotes=False, notes=notes)
+    # `coverage` weights each token by how much of the store it rules out, which needs the whole
+    # store. Computed here, where it is already loaded, and passed down through the context so
+    # `score_parts` keeps its signature (and stays usable on a single lesson without one).
+    if getattr(cfg, "recall_keyword_mode", "capped") == "coverage" and "idf" not in ctx:
+        ctx = dict(ctx)
+        ctx["idf"] = content_idf(cfg, lessons)
     scored = []
     for l in lessons:
         parts = score_parts(cfg, l, ctx)
@@ -1382,7 +1640,15 @@ def build_recall_context(cfg: Config, *, from_text=None, query=None, axes=None, 
     `repo` is optional and only widens free-text extraction: given one, `from: vocab` axes match
     the prompt against the store's own tags as well as `cfg.vocab` (see `store_vocab`), so a
     well-tagged lesson is reachable from a bare prompt instead of only from an explicit
-    `--tags`. Resolving it is best-effort — an unreadable store falls back to `cfg.vocab`."""
+    `--tags`. Resolving it is best-effort — an unreadable store falls back to `cfg.vocab`.
+
+    A brief or query longer than the config's character budget is narrowed to its ask first (see
+    `narrow_query`). The narrowing applies to the axis extraction as well as to the free-text
+    query, deliberately: scoping only the query would leave `extract_context` harvesting
+    vocabulary from the whole prompt, and on a long prompt that is the larger of the two
+    saturation effects."""
+    from_text = narrow_query(cfg, from_text) if from_text is not None else None
+    query = narrow_query(cfg, query) if query else query
     vocab = None
     if repo is not None and (from_text is not None or query):
         try:

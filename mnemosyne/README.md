@@ -197,6 +197,13 @@ when you want them matched *before* any lesson uses them, or to catch a phrasing
 the tag. See [Recall algorithm](docs/design.md#recall-algorithm) for how a lesson is ranked, and
 why a digest is sometimes legitimately empty.
 
+The `recall` block holds `top`, `min_score` and `budget`, and three keys governing long prompts —
+`query_scope`, `query_chars` and `keyword_mode`. **All three default to the behaviour shipped
+before they existed**, deliberately: narrowing a long prompt to its ask cuts the digest ninefold
+without improving precision at all, so it is available but not recommended. The measurement is in
+[`docs/long-prompt-recall-result.md`](docs/long-prompt-recall-result.md), registered beforehand in
+[`docs/long-prompt-recall-prereg.md`](docs/long-prompt-recall-prereg.md).
+
 The fastest way to author one is the **wizard** — an interactive, self-documenting builder that
 explains every setting as it asks, seeds from a preset, validates the result, and writes a config
 carrying an `_about` block that documents each field (the engine ignores it):

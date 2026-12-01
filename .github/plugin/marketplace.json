@@ -20,7 +20,7 @@
     {
       "name": "mnemosyne",
       "source": "./mnemosyne/plugin",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "description": "Reflexion memory for GitHub Copilot: sync on session start, and lessons capture in shadow mode, over a git-backed store. Needs the mnemosyne package: see its README.",
       "license": "Apache-2.0",
       "repository": "https://github.com/kumouri/mesmer-grimoire"
