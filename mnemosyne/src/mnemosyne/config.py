@@ -19,12 +19,16 @@ keys fall back to the bundled default):
   stages               lifecycle stage enum (e.g. intake/plan/implement/review)
   recall_also_stage    when a lesson is captured in stage X, also recall it here (the "front" stage)
   stage_weight         recall points for a stage match
-  query_weight         recall points per free-text keyword hit (capped at 4)
+  query_weight         recall points per free-text keyword hit (capped at 4; see recall.keyword_mode)
   axes                 the recall dimensions (see below)
   vocab                controlled vocabulary harvested as tags from free text
   stopwords            ALLCAPS tokens to ignore when a "set/allcaps" axis extracts tokens
   thresholds           {dup, prune_max_age_days, prune_cap}
-  recall               {top, min_score, budget} defaults for the recall digest
+  recall               {top, min_score, budget} defaults for the recall digest, plus
+                       {query_scope, query_chars, keyword_mode} — how much of a long prompt is
+                       scored against, and how topical overlap is counted. The defaults
+                       reproduce 0.6.0 exactly, because the alternatives were measured and
+                       did not help — see docs/long-prompt-recall-result.md.
   stores               additional shared memory repos (broader tiers) — see below
 
 Each entry in `stores` is a broader, shared memory tier the primary repo federates with
@@ -69,6 +73,17 @@ DEFAULT_CONFIG_PATH = BUNDLED_DIR / "default.config.json"
 CONFIG_FILENAME = "mnemosyne.config.json"
 
 
+# How much of a prompt recall scores against. A long brief is not a query: passing the whole of
+# one saturates both the free-text bump and axis extraction, so every lesson matches. See
+# `narrow_query` in core.py and docs/long-prompt-recall.md.
+QUERY_SCOPES = ("full", "edges", "ask")
+
+# How topical free-text overlap becomes points. "capped" counts matching content words up to 4;
+# "coverage" scores the IDF-weighted share of the lesson that the query covers, which cannot
+# saturate with query length.
+KEYWORD_MODES = ("capped", "coverage")
+
+
 class ConfigError(Exception):
     """Raised when a config file is present but malformed."""
 
@@ -104,6 +119,11 @@ class Config:
         self.recall_top = int(rc.get("top", 6))
         self.recall_min_score = float(rc.get("min_score", 0.5))
         self.recall_budget = int(rc.get("budget", 1800))
+        # Long-prompt recall. Both default to 0.6.0's behaviour, so a config that names neither
+        # key scores exactly as it did before these existed.
+        self.recall_query_scope = str(rc.get("query_scope", "full")).strip().lower()
+        self.recall_query_chars = int(rc.get("query_chars", 600))
+        self.recall_keyword_mode = str(rc.get("keyword_mode", "capped")).strip().lower()
         self.stores = _norm_stores(d.get("stores", []))
         _validate(self)
 
@@ -132,7 +152,10 @@ class Config:
             "stopwords": sorted(self.stopwords),
             "thresholds": {"dup": self.dup_threshold, "prune_max_age_days": self.prune_max_age_days,
                            "prune_cap": self.prune_cap},
-            "recall": {"top": self.recall_top, "min_score": self.recall_min_score, "budget": self.recall_budget},
+            "recall": {"top": self.recall_top, "min_score": self.recall_min_score,
+                       "budget": self.recall_budget, "query_scope": self.recall_query_scope,
+                       "query_chars": self.recall_query_chars,
+                       "keyword_mode": self.recall_keyword_mode},
             "stores": self.stores,
         }
 
@@ -225,6 +248,14 @@ def _validate(cfg: "Config") -> None:
         raise ConfigError(f"recall_also_stage '{cfg.recall_also_stage}' not in stages")
     if not cfg.confidence:
         raise ConfigError("config.confidence must map at least one level to a multiplier")
+    if cfg.recall_query_scope not in QUERY_SCOPES:
+        raise ConfigError(f"recall.query_scope '{cfg.recall_query_scope}' is not one of "
+                          f"{', '.join(QUERY_SCOPES)}")
+    if cfg.recall_keyword_mode not in KEYWORD_MODES:
+        raise ConfigError(f"recall.keyword_mode '{cfg.recall_keyword_mode}' is not one of "
+                          f"{', '.join(KEYWORD_MODES)}")
+    if cfg.recall_query_chars <= 0:
+        raise ConfigError("recall.query_chars must be a positive character budget")
     names = [a["name"] for a in cfg.axes]
     if len(names) != len(set(names)):
         raise ConfigError("duplicate axis name in config.axes")

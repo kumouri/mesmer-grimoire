@@ -38,7 +38,7 @@ __all__ = [
     "load_config", "load_named_example", "resolve_repo",
 ]
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 
 def _prep(repo, config):
