@@ -35,8 +35,9 @@ Stage 3: Phase -1 if the spec has one, else Phase 0. Write its steps, then start
 **Keep going until you hit a wall.** Work through every piece of the task you can do. A turn ends
 only at a wall, and there are two kinds:
 
-- **(a) An approval wall** the process really requires: the sign-off gates (spec sign-off, an
-  amended spec), a merge, a decision that is the person's to make.
+- **(a) An approval wall** the process really requires: the sign-off gates (spec sign-off, and the
+  sign-off on a spec you have just amended — [below](#a-revision-is-not-a-sign-off)), a merge, a
+  decision that is the person's to make.
 - **(b) A question you can't answer with a citation** from the repo, its docs or its tickets.
   Look first; "not found" after looking is the wall, not "I haven't looked".
 
@@ -45,6 +46,34 @@ unseen. Collect all the approvals and open questions you have reached, put them 
 ready to act on (decisions in one question-tool call with a recommendation, each question with what
 you checked), and keep doing every other piece of work that doesn't depend on them, in parallel.
 Never sit idle while work you can do remains and the session's goal isn't complete.
+
+## A revision is not a sign-off
+
+The sign-off picker offers two things: approve the spec as written, or change it. Only the first
+one ends Stage 2. An answer that changes the spec — a rewritten phase, a different option picked
+in passing, a sentence to add, a scope line to drop — is a **revision request**, and a revision
+request leaves the wall exactly where it was. There is no approval-with-changes.
+
+An answer being specific, detailed and confident does not make it an approval. Neither does it
+being the second option of a picker you offered: picking "change it" asks you for a new spec, not
+for code.
+
+Every revision round runs the same four steps, and then ends the turn:
+
+1. **Apply the revision** to the spec, in full, as asked.
+2. **Leave the status `DRAFT`** and *Signed off* empty. A revision fills in neither; only an
+   approval does.
+3. **Say what changed**, section by section, so the person is approving a diff they can see and not
+   a file they have to re-read.
+4. **Ask the sign-off picker again**, over the revised spec, none preselected, and end the turn
+   there with `Why: waiting for your sign-off on the revised spec`.
+
+This repeats for as many rounds as it takes, however small the revision gets. Write no
+implementation code in any of them: an approval has to name the revision it approves before Stage 3
+starts ([why](../../docs/a-revision-is-not-a-sign-off.md)).
+
+While you wait, keep doing the work that doesn't depend on the answer, as at any other wall:
+research, the test plan, unrelated reading. Not implementation code.
 
 ## Waiting on a background command
 

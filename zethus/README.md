@@ -58,6 +58,11 @@ the exact command in one line and runs it, waits for and checks the real result 
 the pods, the exit code, the logs), and reports what ran, what it left behind and how to undo it. A
 failure is investigated read-only and reported with its cause, never silently retried.
 
+Only an approval ends the spec stage. Answer the sign-off request with a revision instead and the
+agent applies it, keeps the spec a `DRAFT`, says what changed, and asks for sign-off again on the
+revised spec — for as many rounds as it takes, with no implementation code written in any of them
+([a revision is not a sign-off](docs/a-revision-is-not-a-sign-off.md)).
+
 It doesn't stop between stages. When one stage's exit condition is met, it starts the next in the
 same turn, and every stage's skill names that next action. That includes the step after sign-off,
 where recording the ADRs and checking those doc edits finish Stage 2 and Phase 0 starts. It ends a

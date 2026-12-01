@@ -66,8 +66,17 @@ of these, so a minimum spec can be promoted later by adding sections.
 12. **Self-check.** Does the core recommendation reduce to "be more careful"? If so, replace it
     with something that runs, blocks or measures.
 13. **Stop.** Present the spec. Then ask the open questions as one batched list: options,
-    recommendation first and marked **(Recommended)**, one-line cost each. Wait for explicit
-    sign-off.
+    recommendation first and marked **(Recommended)**, one-line cost each. Ask the sign-off picker:
+    approve the spec as written, or change it. Wait for explicit approval of the spec.
+
+## If the answer revises the spec instead of approving it
+
+A revision request is not an approval, and there is no approval-with-changes. Apply the revision in
+full, leave the status `DRAFT` and *Signed off* empty, report what changed section by section, then
+ask the picker again over the revised spec and end the turn there. Record nothing as `SIGNED-OFF`,
+and write no implementation code. Repeat for every round, however small the revision
+([why](../../docs/a-revision-is-not-a-sign-off.md),
+[long form](../zethus-conduct/SKILL.md#a-revision-is-not-a-sign-off)).
 
 ## On sign-off
 
@@ -90,6 +99,8 @@ of these, so a minimum spec can be promoted later by adding sections.
 
 - **Writing code "to see if it works" before sign-off.** Spikes are allowed only as research,
   thrown away, and reported as findings.
+- **Reading a revision request as approval-with-changes.** Applying the change is the start of
+  another round, not permission to build.
 - **Open questions without a recommendation.** A question without a recommendation hands your work
   to the reviewer.
 - **A Phase 0 that changes behaviour.** If it can't ship alone without anyone noticing, it isn't

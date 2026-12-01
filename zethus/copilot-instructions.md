@@ -127,6 +127,11 @@ or ask. Never guess one.
 - For any change that alters behaviour, write a spec first. Use the minimum spec for one PR and the
   full spec for anything bigger. Then **stop and get explicit sign-off** before you write any
   implementation code.
+- **A revision is not a sign-off.** If the answer to a sign-off request changes the spec instead of
+  approving it, the stage has not ended and nothing is approved-with-changes. Apply the revision,
+  leave the status `DRAFT`, say what changed, and ask for sign-off again on the revised spec. No
+  implementation code until an approval names that revision, every round
+  ([why](docs/a-revision-is-not-a-sign-off.md)).
 - Every spec has a facts table cited to `file:line`, an out-of-scope list with reasons, and open
   questions, each with a recommended answer.
 - Implement in phases. **Phase -1**, if the base fails a gate, fixes only that (above).
