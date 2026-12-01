@@ -108,3 +108,8 @@ session-review report out.
 - **Limits:** the guard reads the `Why:` line only. A `Why:` that names a credential it never
   checked gets through, as any wall named but not reached does
   ([never stop silently](never-stop-silently.md)).
+- **Amended 2026-11-30:** the same list the guard used to tell a real hand-off from a job the agent
+  owns now also *recognises a stop*. A `Why:` naming access, a permission or grant, a credential or
+  token, SSO, a VPN, or an auth refusal (401, 403, denied, forbidden) ends the turn; before, such a
+  stop was refused as a progress point and the agent was sent back to retry what it couldn't fix
+  ([addendum](never-stop-silently.md#addendum-2026-11-30-a-wall-only-an-admin-can-open-is-a-stop)).
