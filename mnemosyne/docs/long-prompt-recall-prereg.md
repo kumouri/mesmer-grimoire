@@ -5,7 +5,7 @@
 **Registered 2026-12-01, before any arm was scored.** The arms, the corpus, the metrics and the
 win condition below are frozen as of this commit. Any later change is an amendment, recorded in
 §8 with its reason, and committed *before* the number it affects. The result is written to
-`long-prompt-recall-result.md` beside this file, which quotes this file's commit.
+[`long-prompt-recall-result.md`](long-prompt-recall-result.md), which quotes this file's commit.
 
 ## 1. The defect being measured
 
