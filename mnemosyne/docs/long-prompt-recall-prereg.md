@@ -153,5 +153,22 @@ Unit tests, with synthetic prompts and a synthetic store, committed with the imp
 
 ## 8. Amendments
 
-None yet. Each entry states what changed, why, and that it was committed before the affected
-number was computed.
+Each entry states what changed, why, and that it was committed before the affected number was
+computed.
+
+### A1 — the corpus is 1,279 prompts, not 1,298
+
+§3 registered "1,298 prompts, of which 538 short, 328 mid and 432 long". That count came from a
+survey that filtered on the window's *start* only, so it also swept up the 19 prompts that
+arrived after the window's stated end of 2026-12-01T06Z. The window itself — the trailing seven
+days **ending** 2026-12-01T06Z — is what the replay implements, and on that window the corpus is
+**1,279 prompts: 528 short, 325 mid, 426 long.**
+
+Nothing about the design changes: the shortfall is 1.5 %, it falls in every stratum roughly in
+proportion, and the long stratum is still 9.5 times the prior study's 45. The registered figure
+was simply counted with the wrong bound.
+
+Committed **before any arm's results were read.** The instrument check had run by this point and
+is unaffected — it uses the prior study's own window and reproduced its published numbers
+exactly (4.335 against 4.34 pairs per prompt pooled, 2.958 against 2.96 short, 6.00 against 6.00
+long, zero unexplained injections), which is what establishes that arm A0 is 0.6.0.
