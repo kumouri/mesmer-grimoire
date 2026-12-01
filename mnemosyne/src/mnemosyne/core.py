@@ -106,6 +106,26 @@ _DEDUP_STOP = set((
     "does did not no none new use used using next time always must should when where which what if then so"
 ).split())
 
+# (C) free-text stoplist for the recall query bump. English function words carry no topical
+# signal, so sharing them must not earn a lesson recall points. Without this filter a lesson
+# scored the full cap for overlapping on "and the to it", every lesson tied at the ceiling, and
+# the digest degenerated into "the lowest-id lessons". A config's own `stopwords` (ALLCAPS
+# acronyms like SQL/API) are folded in on top of this list at scoring time.
+FREE_TEXT_STOPWORDS = frozenset((
+    "a about above after again against all also am an and another any are as at back be because "
+    "been before being below between both but by came can cannot come could did do does doing "
+    "done down during each either else etc even ever every few for from further get gets getting "
+    "give go goes going got had has have having he her here hers herself him himself his how "
+    "however if in into is it its itself just keep let like made make making many may me might "
+    "mine more most much must my myself need needs neither never new next no nor not now of off "
+    "on once one only onto or other others ought our ours ourselves out over own per put rather "
+    "really same say see seen set shall she should since so some something still such sure take "
+    "taken than that the their theirs them themselves then there these they thing things this "
+    "those though through thus to too two under until up upon us use used uses using very via "
+    "want was way we well went were what when where whether which while who whom whose why will "
+    "with within without would yes yet you your yours yourself"
+).split())
+
 USAGE_SIDECAR = "usage.local.json"
 
 
@@ -126,6 +146,16 @@ def csv(val):
 
 def _tokens(text: str):
     return set(re.findall(r"[a-z0-9][a-z0-9\-]+", (text or "").lower()))
+
+
+def content_tokens(cfg: Config, text: str):
+    """`_tokens` with the function words and the config's acronym stopwords removed.
+
+    This is the tokenizer the free-text recall bump uses, so topical overlap is the only thing
+    that can earn points. `_tokens` itself stays unfiltered: the dedup Jaccard has its own
+    stoplist (`_DEDUP_STOP`) and relies on the raw form."""
+    stop = FREE_TEXT_STOPWORDS | {w.lower() for w in getattr(cfg, "stopwords", ()) or ()}
+    return {t for t in _tokens(text) if t not in stop}
 
 
 def resolve_repo(arg_repo=None) -> Path:
@@ -678,11 +708,40 @@ def empty_context(cfg: Config) -> dict:
     return ctx
 
 
-def extract_context(cfg: Config, text: str) -> dict:
-    """Heuristically pull recall context from free text / a research brief, per axis extract rules."""
+def store_vocab(cfg: Config, lessons) -> list:
+    """The controlled vocabulary a prompt is matched against: `cfg.vocab` plus every tag the
+    store's own active lessons actually use.
+
+    A `from: vocab` axis extracts the *prompt* side from a fixed list, so a tag outside that
+    list could never match however well chosen — a store whose tags are all off-list has its
+    strongest recall axis permanently dark, while the config ships a demo corpus written to the
+    list. Harvesting the store's own tags makes the axis reachable by construction, and keeps it
+    reachable as new lessons add new tags, with no config edit."""
+    vocab = list(cfg.vocab)
+    seen = {v.lower() for v in vocab}
+    tag_axes = [ax["name"] for ax in cfg.axes
+                if (ax.get("extract") or {}).get("from") == "vocab"]
+    for l in lessons or ():
+        if l.get("status") != "active":
+            continue
+        trig = l.get("trigger", {}) or {}
+        for name in tag_axes:
+            for tag in trig.get(name) or ():
+                t = str(tag).strip()
+                if t and t.lower() not in seen:
+                    seen.add(t.lower())
+                    vocab.append(t)
+    return vocab
+
+
+def extract_context(cfg: Config, text: str, *, vocab=None) -> dict:
+    """Heuristically pull recall context from free text / a research brief, per axis extract rules.
+
+    `vocab` overrides `cfg.vocab` for `from: vocab` axes (see `store_vocab`)."""
     ctx = empty_context(cfg)
     ctx["query"] = text or ""
     low = (text or "").lower()
+    use_vocab = cfg.vocab if vocab is None else vocab
     for ax in cfg.axes:
         ex = ax.get("extract")
         if not ex:
@@ -690,7 +749,7 @@ def extract_context(cfg: Config, text: str) -> dict:
         cxt = ax["context"]
         found = set(ctx.get(cxt) or [])
         if ex.get("from") == "vocab":
-            for v in cfg.vocab:
+            for v in use_vocab:
                 vl = v.lower()
                 if vl in low or vl.replace("-", " ") in low:
                     found.add(v)
@@ -713,10 +772,38 @@ def extract_context(cfg: Config, text: str) -> dict:
     return ctx
 
 
+def _recency_key(lesson: dict) -> str:
+    """Sort key putting the most recently touched lesson first (ascending sort, so invert the
+    date by subtracting each digit from 9 — stdlib-only, no datetime parse, and a missing or
+    malformed date sorts last rather than raising)."""
+    raw = str(lesson.get("updated") or lesson.get("created") or "")
+    digits = "".join(ch for ch in raw if ch.isdigit())[:8]
+    if len(digits) != 8:
+        return "99999999"
+    return "".join(str(9 - int(ch)) for ch in digits)
+
+
+def _confidence_rank(cfg: Config, lesson: dict) -> float:
+    """The lesson's confidence multiplier, used only as a tie-break."""
+    return cfg.confidence.get(lesson.get("confidence", "medium"), 0.85)
+
+
 def score(cfg: Config, lesson: dict, ctx: dict):
     """Return (score, matched_reasons[]) for a lesson against a recall context, axis-driven."""
+    parts = score_parts(cfg, lesson, ctx)
+    return parts["score"], parts["why"]
+
+
+def score_parts(cfg: Config, lesson: dict, ctx: dict) -> dict:
+    """Score a lesson against a recall context and report *how* it scored.
+
+    Returns {score, why, axis_score, keywords}. `axis_score` is the part earned from the axes and
+    the lifecycle stage — structured, deliberate signal — and `keywords` counts the topical
+    free-text overlap. `recall` ranks on those behind the total so a mass tie breaks on the
+    strength of the match rather than on an id, and a lesson with no signal at all scores 0 and
+    is never injected."""
     if lesson.get("status") != "active":
-        return 0.0, []
+        return {"score": 0.0, "why": [], "axis_score": 0.0, "keywords": 0}
     trig = lesson.get("trigger", {}) or {}
     s = 0.0
     why = []
@@ -757,23 +844,28 @@ def score(cfg: Config, lesson: dict, ctx: dict):
         s += cfg.stage_weight
         why.append(f"stage:{cstage}")
 
-    # free-text query keywords appearing in title/lesson/tags
-    q = _tokens(ctx.get("query", ""))
+    axis_score = s
+
+    # free-text query keywords appearing in title/lesson/tags. Function words are dropped
+    # (content_tokens): overlapping on "and the to it" is not a reason to recall anything.
+    q = content_tokens(cfg, ctx.get("query", ""))
+    kw = set()
     if q:
         tagvals = trig.get("tags", []) or []
-        hay = _tokens(lesson.get("title", "") + " " + lesson.get("lesson", "") + " " + " ".join(tagvals))
+        hay = content_tokens(cfg, lesson.get("title", "") + " " + lesson.get("lesson", "")
+                             + " " + " ".join(tagvals))
         kw = q & hay
         kw -= set(x.lower() for x in tagvals)
         if kw:
             s += cfg.query_weight * min(len(kw), 4)
+            why.append("keywords:" + ",".join(sorted(kw)[:4]))
 
-    # an empty trigger means "always worth a glance"
-    trigger_keys = set(cfg.axis_names) | {"stages"}
-    if s == 0 and not any(trig.get(k) for k in trigger_keys):
-        s = 0.5
-
+    # No floor for an untriggered lesson. A lesson that matched no axis, no stage and no topical
+    # keyword has nothing tying it to this prompt, and an empty digest is a valid answer — the
+    # old 0.5 floor is what put unrelated lessons in front of every prompt.
     s *= cfg.confidence.get(lesson.get("confidence", "medium"), 0.85)
-    return round(s, 2), why
+    return {"score": round(s, 2), "why": why,
+            "axis_score": round(axis_score, 2), "keywords": len(kw)}
 
 
 # ----------------------------------------------------------------------------- usage sidecar
@@ -1225,10 +1317,17 @@ def recall(cfg: Config, repo: Path, ctx: dict, top=None, min_score=None, bump=Tr
     lessons, tier, _origin, _src = load_federated(cfg, repo, pull_remotes=False, notes=notes)
     scored = []
     for l in lessons:
-        sc, why = score(cfg, l, ctx)
+        parts = score_parts(cfg, l, ctx)
+        sc = parts["score"]
         if sc >= min_score and sc > 0:
-            scored.append((l, sc, why))
-    scored.sort(key=lambda t: (-t[1], t[0]["id"]))
+            scored.append((l, sc, parts["why"], parts))
+    # Rank: total score, then how the score was earned (axis/stage signal, then how much topical
+    # overlap), then recency, then confidence, and only then the id as a determinism backstop.
+    # Sorting a tie by ascending id alone made the newest lesson structurally unreachable, since
+    # `reflect` hands out the next id.
+    scored.sort(key=lambda t: (-t[1], -t[3]["axis_score"], -t[3]["keywords"],
+                               _recency_key(t[0]), -_confidence_rank(cfg, t[0]), t[0]["id"]))
+    scored = [(l, sc, why) for l, sc, why, _ in scored]
     # (E) hygiene: collapse near-identical lessons so one digest never shows two ~dupes.
     collapsed = []
     for cand in scored:
@@ -1256,15 +1355,27 @@ def recall(cfg: Config, repo: Path, ctx: dict, top=None, min_score=None, bump=Tr
     return ranked, tier
 
 
-def build_recall_context(cfg: Config, *, from_text=None, query=None, axes=None, stage=None):
-    """Assemble a recall context from a brief/query plus explicit per-axis values (dict axis->list/scalar)."""
+def build_recall_context(cfg: Config, *, from_text=None, query=None, axes=None, stage=None, repo=None):
+    """Assemble a recall context from a brief/query plus explicit per-axis values (dict axis->list/scalar).
+
+    `repo` is optional and only widens free-text extraction: given one, `from: vocab` axes match
+    the prompt against the store's own tags as well as `cfg.vocab` (see `store_vocab`), so a
+    well-tagged lesson is reachable from a bare prompt instead of only from an explicit
+    `--tags`. Resolving it is best-effort — an unreadable store falls back to `cfg.vocab`."""
+    vocab = None
+    if repo is not None and (from_text is not None or query):
+        try:
+            lessons, _tier, _origin, _src = load_federated(cfg, Path(repo), pull_remotes=False)
+            vocab = store_vocab(cfg, lessons)
+        except Exception:
+            vocab = None
     if from_text is not None:
-        ctx = extract_context(cfg, from_text)
+        ctx = extract_context(cfg, from_text, vocab=vocab)
     else:
         ctx = empty_context(cfg)
         ctx["query"] = query or ""
         if query:
-            ext = extract_context(cfg, query)
+            ext = extract_context(cfg, query, vocab=vocab)
             for ax in cfg.axes:
                 cxt = ax["context"]
                 if isinstance(ctx.get(cxt), list):

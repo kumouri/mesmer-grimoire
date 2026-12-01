@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mnemosyne",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Reflexion memory for GitHub Copilot: sync on session start, and lessons capture in shadow mode, over a git-backed store. Needs the mnemosyne package: see its README.",
   "author": {
     "name": "Ceryce Armstrong",

@@ -73,7 +73,10 @@ to promote it. Then **announce** the saved id.
 
 - **Title**: short and imperative ("Pin idempotency for every new POST endpoint").
 - **Lesson**: what to *do* next time — not just what went wrong.
-- **Tags**: the primary recall signal; use concrete, reusable keywords.
+- **Tags**: the primary recall signal; use concrete, reusable keywords. Use the words that will
+  appear in a future prompt about this — recall matches a prompt against your store's own tags, so
+  a tag is reachable from plain text and not just from `recall --tags`. Tag the subject, not the
+  moral: `hyper-v`, `routing`, `powershell`, not `be-careful`.
 - **Confidence**: `high` only when you're sure; `low` gets surfaced flagged-for-confirmation.
 
 ## What NOT to reflect (hygiene)

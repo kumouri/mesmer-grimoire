@@ -38,7 +38,7 @@ __all__ = [
     "load_config", "load_named_example", "resolve_repo",
 ]
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 
 def _prep(repo, config):
@@ -52,7 +52,8 @@ def recall(query=None, *, from_brief=None, stage=None, top=None, min_score=None,
     """Return the lessons most relevant to the given context (list of dicts, or the text digest)."""
     cfg, repo_path = _prep(repo, config)
     from_text = Path(from_brief).read_text(encoding="utf-8") if from_brief else None
-    ctx = core.build_recall_context(cfg, from_text=from_text, query=query, axes=axes, stage=stage)
+    ctx = core.build_recall_context(cfg, from_text=from_text, query=query, axes=axes,
+                                    stage=stage, repo=repo_path)
     ranked, tier = core.recall(cfg, repo_path, ctx, top=top, min_score=min_score)
     if as_text:
         return core.render_digest(cfg, ranked, repo_path, tier, "text", cfg.recall_budget)

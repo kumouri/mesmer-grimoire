@@ -186,9 +186,16 @@ mnemosyne promote L-0006
 A `mnemosyne.config.json` (resolved from `--config`, `$MNEMOSYNE_CONFIG`,
 `<repo>/mnemosyne.config.json`, or the bundled default) makes the engine domain-agnostic. It
 defines the lifecycle **stages**, the recall **axes** (each with a `weight` and a `match` strategy:
-`set`, `glob`, or `glob_scalar`), a controlled **vocab** + **stopwords** for extracting context
-from a brief, and the enums/thresholds. Adding an axis to the config automatically adds its CLI
+`set`, `glob`, or `glob_scalar`), a controlled **vocab** for extracting axis values from a brief or
+prompt, **stopwords** (ALLCAPS acronyms, ignored by an `allcaps` extractor and by free-text
+scoring), and the enums/thresholds. Adding an axis to the config automatically adds its CLI
 flag and makes it scored — **no code change**.
+
+You do not have to enumerate your whole domain in `vocab`: recall widens it with the tags your own
+lessons already use, so a well-tagged lesson is found from a plain prompt. Put terms in `vocab`
+when you want them matched *before* any lesson uses them, or to catch a phrasing that differs from
+the tag. See [Recall algorithm](docs/design.md#recall-algorithm) for how a lesson is ranked, and
+why a digest is sometimes legitimately empty.
 
 The fastest way to author one is the **wizard** — an interactive, self-documenting builder that
 explains every setting as it asks, seeds from a preset, validates the result, and writes a config

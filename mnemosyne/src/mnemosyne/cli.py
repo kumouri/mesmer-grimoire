@@ -236,7 +236,8 @@ def cmd_recall(cfg, repo, args):
     from_text = None
     if args.from_brief:
         from_text = sys.stdin.read() if args.from_brief == "-" else Path(args.from_brief).read_text(encoding="utf-8")
-    ctx = core.build_recall_context(cfg, from_text=from_text, query=args.query, axes=axes, stage=args.stage)
+    ctx = core.build_recall_context(cfg, from_text=from_text, query=args.query, axes=axes,
+                                    stage=args.stage, repo=repo)
     notes = []
     ranked, tier = core.recall(cfg, repo, ctx, top=args.top, min_score=args.min_score, notes=notes)
     print(core.render_digest(cfg, ranked, repo, tier, args.format, args.budget))
