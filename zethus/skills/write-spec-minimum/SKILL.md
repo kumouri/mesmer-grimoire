@@ -53,7 +53,14 @@ true:
    full spec.
 10. **Stop and ask for sign-off.** Ask the open question, if there is one, as a short option list
    with your recommendation first and marked **(Recommended)**; if step 7 applies, that ruling goes
-   in the same list, first.
+   in the same list, first. Then ask the sign-off picker: approve the spec as written, or change it.
+
+**If the answer revises the spec instead of approving it,** that is not an approval, and there is no
+approval-with-changes. Apply the revision, leave the status `DRAFT` and *Signed off* empty, report
+what changed, then ask the picker again over the revised spec and end the turn there. Write no
+implementation code, and repeat for every round, however small the revision
+([why](../../docs/a-revision-is-not-a-sign-off.md),
+[long form](../zethus-conduct/SKILL.md#a-revision-is-not-a-sign-off)).
 
 On sign-off, record the decision with [write-adr](../write-adr/SKILL.md), if there was one, and
 record the gate-remediation ruling in the spec's table (`Approved` as `yes — who, date`) so a later

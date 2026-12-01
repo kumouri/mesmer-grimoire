@@ -289,8 +289,13 @@ session ([format](../skills/zethus-conduct/SKILL.md#the-visible-plan)).
   Record each answered decision as an ADR in the same turn.
 - **Only a sign-off counts as a sign-off.** Ask for it as a picker (approve the spec as written,
   or change it), none preselected. A picked approval, "looks good, go ahead", "approved" and "ship
-  it" count; silence, a question or "maybe" doesn't. While you wait, you may improve the spec, but
-  not write implementation code.
+  it" count; silence, a question, "maybe" and **a revision** don't. While you wait, you may improve
+  the spec, but not write implementation code.
+- **A revision request re-opens the wall.** An answer that changes the spec, however small, is not
+  an approval and never an approval-with-changes. Apply it, leave the status `DRAFT`, say what
+  changed, ask the picker again on the revised spec, and end the turn there. No implementation code
+  until an approval names that revision. Every round, again
+  ([why](../docs/a-revision-is-not-a-sign-off.md)).
 - **Cite, or say you haven't checked.** Every claim about the code gets a `file:line` or an explicit
   "not verified".
 - **Report outcomes as they are.** A skipped gate is reported as skipped, a failing test as
