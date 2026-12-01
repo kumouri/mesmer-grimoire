@@ -52,8 +52,10 @@ Nothing about a specific pipeline is hardcoded. A `mnemosyne.config.json` define
   and a `match` strategy: `set` (case-insensitive overlap, e.g. tags, components), `glob`
   (bidirectional fnmatch, e.g. service names), or `glob_scalar` (a scalar context value vs a list
   of patterns, e.g. an HTTP endpoint vs `POST *`);
-- a **controlled vocabulary** and **stopwords** used to auto-extract context from a free-text
-  brief;
+- a **controlled vocabulary**, used to auto-extract `from: vocab` axis values from a free-text
+  brief or prompt (widened at recall time by the store's own tags — see
+  [Recall algorithm](#recall-algorithm)), and **stopwords**, the ALLCAPS acronyms an `allcaps`
+  extractor ignores and which are also dropped from free-text scoring;
 - the **enums** (categories, memory types, confidence multipliers) and **thresholds** (dedup,
   prune age, active cap).
 
@@ -182,11 +184,64 @@ per-run token cost near zero.
 `recall` takes context — extracted from a brief (`--from-brief`) or given explicitly per axis —
 and scores every active lesson by weighted overlap against its `trigger`: each axis contributes
 `weight × matches`, a `--stage` match adds `stage_weight`, and free-text query keywords found in
-the title/lesson add a small capped bump. An empty trigger gets a small floor so "always worth a
-glance" lessons still surface. The sum is scaled by **confidence** (high 1.0 / medium 0.85 /
-low 0.6). Top-N above a minimum score are returned, each with its **matched reasons** shown, and
-the output capped to a character **budget** so the paste stays small. Deliberately transparent and
-debuggable — no opaque similarity score.
+the title/lesson/tags add a small capped bump. The sum is scaled by **confidence** (high 1.0 /
+medium 0.85 / low 0.6). Top-N above a minimum score are returned, each with its **matched
+reasons** shown, and the output capped to a character **budget** so the paste stays small.
+Deliberately transparent and debuggable — no opaque similarity score.
+
+### Three rules that keep a lexical scorer selective
+
+A weighted-overlap scorer is cheap and legible, and it has three failure modes that are only
+visible once a real store meets real prompts. Each is handled here rather than left to config,
+because no config value could reach them.
+
+**Only topical words earn the free-text bump.** The query bump tokenizes through
+`core.content_tokens`, which drops English function words (`core.FREE_TEXT_STOPWORDS`) and the
+config's own acronym `stopwords`. Without that filter the bump counted any token overlap, so a
+lesson earned the full cap for sharing *"and the to it"* with a prompt — which nearly every
+lesson does. Measured against a real 16-lesson store over a week of prompts, **every** injection
+came from that bump and **none** from any axis: the scorer was ranking on grammar.
+
+**Nothing is injected without a reason, and an empty digest is a valid answer.** A lesson
+matching no axis, no stage and no topical keyword scores zero and is not returned. There is no
+"always worth a glance" floor for an untriggered lesson: a flat floor applied to every prompt
+equally, which is another way of saying it carried no information, and it put unrelated lessons
+in front of every turn. `render_digest` already renders the empty case as *"no reflexion lessons
+matched this context"*, which is a better answer than six wrong lessons.
+
+**Ties break on the strength of the match, never on an id.** Ranking is
+`(-score, -axis_score, -keywords, recency, -confidence, id)` — the total, then how much of it came
+from deliberate axis/stage signal, then how much topical overlap, then the most recently updated
+lesson, then confidence, with the id only as a determinism backstop. Sorting a tie by ascending id
+alone had a structural consequence: `reflect` allocates the *next* id, so **the newest lesson
+sorted last in any tied block** and a lesson captured today was the least likely to be recalled.
+A capture pipeline feeding a recall engine that cannot see its newest entries is writing to
+nowhere.
+
+### The prompt side of a `from: vocab` axis
+
+A `from: vocab` axis (typically `tags` — what the reflexion-memory skill tells authors is the
+primary recall signal) extracts the *prompt* side by matching it against a controlled
+vocabulary. Matched against `config.vocab` alone, a tag outside that list could never fire however
+well it was chosen, so a store whose domain differs from its config's vocabulary has its strongest
+axis permanently dark — while the bundled example corpus, written *to* the vocabulary,
+demonstrates perfectly. Measured on a real store: 1 of its 59 tags appeared in `config.vocab`,
+against 14 of 16 for the demo corpus.
+
+A second, quieter defect sat under this one: vocabulary entries were matched as bare
+**substrings**, so a short entry fired inside unrelated words — `esp` on *"especially"*, `rea` on
+*"area"*, `git` on *"legitimate"*, `nav` on *"navigate"*. A vocabulary of long compound nouns hides
+that; a real store's tags expose it at once, and harvesting tags without fixing it would have
+traded one noise source for another. `core.vocab_hit` matches on word boundaries, and still accepts
+a hyphenated entry's spaced form (`hyper-v` from *"hyper v"*).
+
+`core.store_vocab` therefore widens the vocabulary with **every tag the store's own active lessons
+actually use**. Given a repo, `build_recall_context` uses it, so a well-tagged lesson is reachable
+from a bare prompt and not only from an explicit `--tags`. This is self-maintaining: a new lesson's
+tags join the vocabulary when it is written, with no config edit. Extending `config.vocab` by hand
+achieves the same thing for terms known up front, and the two compose — the harvest is a superset.
+Passing no repo leaves extraction on `config.vocab` exactly as before, so a caller supplying axes
+explicitly is unaffected.
 
 ## Hygiene — keeping signal above noise
 
