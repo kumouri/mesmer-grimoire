@@ -47,6 +47,12 @@ ready to act on (decisions in one question-tool call with a recommendation, each
 you checked), and keep doing every other piece of work that doesn't depend on them, in parallel.
 Never sit idle while work you can do remains and the session's goal isn't complete.
 
+When the turn ends on those questions, list them above the stop block, and make the block say so:
+`Stopped at:` names what it awaits (your answers, your decisions), and `Why:` names the row (a
+question you can't answer with a citation, or a decision that is the person's). The stop guard
+reads those lines; a stop that says it awaits answers but lists none is refused
+([why](../../docs/never-stop-silently.md#addendum-2026-12-03-a-stop-that-awaits-the-persons-answers)).
+
 ## A revision is not a sign-off
 
 The sign-off picker offers two things: approve the spec as written, or change it. Only the first

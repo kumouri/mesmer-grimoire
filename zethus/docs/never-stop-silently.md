@@ -118,6 +118,18 @@ Since 2026-11-30 it also *accepts* a `Why:` that names something only the person
 give — access, a permission or grant, a credential or token, SSO, a VPN, or an auth refusal — as a
 wall in its own right ([addendum](#addendum-2026-11-30-a-wall-only-an-admin-can-open-is-a-stop)).
 
+Since 2026-12-03 it also accepts a stop whose `Stopped at:` or `Next:` line names the person's
+answers or decisions as what it waits on, when the reply lists the questions above the block; one
+that says it awaits answers but lists none is refused with a reason that says to list them
+([addendum](#addendum-2026-12-03-a-stop-that-awaits-the-persons-answers)). The labels are read
+however they are dressed: indented, bulleted, quoted, or bold with the colon inside or outside.
+
+Every run logs one JSON line to `~/.copilot/zethus/logs/stop-guard.log`: the mode, the session id,
+the verdict, the rule that decided it (`stop:wall-word:sign-off`, `refuse:progress-point`,
+`allow:refusal-cap (…)`, …) and the `Stopped at:`, `Next:` and `Why:` lines it read, each clipped to
+300 characters. `ZETHUS_STOP_GUARD_LOG` moves the log, and `off` turns it off. The log is on the
+person's own machine and holds the text of those three lines; a log that can't be written is skipped.
+
 Limits, stated plainly:
 
 - The hook cannot see the plan. The kit keeps it in the host's todo tool, which a hook can't read,
@@ -256,6 +268,47 @@ through — and the widened reading makes that a little cheaper (a `Why:` that m
 ends the turn). The trade is deliberate: refusing a real wall costs more than allowing a claimed
 one, because the agent cannot act on either, and the refusal sends it back into work it has already
 proved futile.
+
+## Addendum, 2026-12-03: a stop that awaits the person's answers
+
+Ceryce's report, paraphrased, with the names made generic: a research turn ended by listing five
+numbered questions only she could answer: which deliverable she wanted, whether two services were
+already running and at which local URLs, whether the proposed request flow matched her intent,
+whether it could create and keep synthetic records in a shared environment, and which approved auth
+source to use. Its block said it had stopped at Research, awaiting scope, data-retention, endpoint
+and auth decisions; that next it would apply her answers and then run the smoke test; and, as the
+`Why:`, that the outstanding choices decide the shared-environment writes and how both services are
+exercised. The guard refused it as a progress point and told the agent to "apply your answers" now.
+
+That is case (b), questions the agent can't answer with a citation, and one of them (writing records
+to a shared environment) is an approval. The refusal was false.
+
+The cause, reproduced on the code as it stood: `is_real_stop` judged the stop on the `Why:` line
+alone, and that `Why:` named no wall. "Choices" is not one of `WALLS` (which has "decision",
+"answer" and "question"), and nothing in it is only the person's to give, so it fell through to the
+progress-point refusal. The line that did say what the turn was waiting on, `Stopped at: … awaiting
+… decisions`, was never read for a reason, and neither was a `Next:` that starts from the person's
+answers. The numbered questions above the block weren't counted either. The em dash, bold and
+indentation were not the cause in the reported turn, but bold with the colon outside (`**Why**:`)
+and a bulleted or quoted block did defeat the label patterns, so those were fixed too.
+
+| What changed | How |
+|---|---|
+| [`stop_guard.py`](../com.github.copilot/hooks/stop_guard.py) | `stop_rule()` names which listed stop the block matches. After the `Why:` tests it reads the `Stopped at:` and `Next:` lines: `awaits_persons_answers()` finds the person's answers, decisions, choices, ruling or confirmation named as the blocker ("awaiting … decisions", "apply your answers", "once you answer"), and `questions_listed()` checks the reply lists them (a line asking a question, or a numbered list under a line naming questions or decisions). Both must hold. A stop that awaits answers but lists none is refused with `QUESTIONS_REASON`: answer what the repo can, then list the rest |
+| The same | The run log (see *Enforcement*), so the next disputed refusal says which rule fired and on which line instead of being reconstructed from a photo |
+| [`zethus-conduct`](../skills/zethus-conduct/SKILL.md) | The long form says a stop on questions lists them above the block, with the block naming what it awaits. The agent file is unchanged, to keep it inside its [budget](agent-file-budget.md) |
+| `tests/test_zethus_awaiting_answers.py` | The reported shape, refused before and let through now; its formatting variants; the near misses that still refuse (`Next: run the tests` with nothing awaited, questions in the body under a progress-report block, awaiting test results or CI, `Next: apply the fix`, awaiting answers with none listed); and the hand-off, gate-fix and stale-base refusals over a block that also awaits answers |
+
+Why it can't reopen an earlier door: the gate-fix ask, the pre-existing-failure ask, the stale-base
+hand-back, the hand-off of work and the done-over-red-CI stop are each decided by their own test in
+`refuse()` before `is_real_stop` is consulted, so a block that awaits answers doesn't excuse them;
+the tests pin three directly.
+
+Limits: the guard can't tell whether the listed questions could have been answered from the repo
+(the rule is "look first"), nor whether they are the person's to answer. A model that lists
+questions it should have answered gets through, as a `Why:` naming a wall it hasn't reached does.
+The trade is the one made on 2026-11-30: a refused real stop pushes the agent to act on answers it
+doesn't have.
 
 ## Options considered
 

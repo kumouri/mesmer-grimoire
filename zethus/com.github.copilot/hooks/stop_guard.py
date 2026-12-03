@@ -18,6 +18,19 @@ test exists: a turn stopped at a repository read it had no permission for, said 
 read "deny access with HTTP 403" as a progress report and pushed the model back into retrying what
 it had just shown it could not fix.
 
+A stop that waits on the person's answers is real too, even when its ``Why:`` names no wall
+(:func:`awaits_persons_answers`, :func:`questions_listed`): the ``Stopped at:`` or ``Next:`` line
+names their answers or decisions as the blocker ("awaiting scope and auth decisions", "apply your
+answers, then …"), and the reply lists the questions above the block. A turn ending on five numbered
+questions with a ``Why:`` about "the outstanding choices" was refused as a progress point, and told
+to "apply your answers" now. One that says it awaits answers but lists none is refused with a reason
+that says to list them. :func:`stop_rule` names which stop matched. The block's labels are read
+however they are dressed (indented, bulleted, quoted, bold with the colon inside or outside).
+
+Every run appends one JSON line to ``~/.copilot/zethus/logs/stop-guard.log`` (``$ZETHUS_STOP_GUARD_LOG``
+moves it, ``off`` turns it off): mode, session, verdict, the rule that decided it, and the
+``Stopped at:`` / ``Next:`` / ``Why:`` lines it read, so a disputed refusal says why it fired.
+
 Modes (the one argument):
 
 - ``stop``  (``agentStop``): a Zethus turn without a real stop is refused with
@@ -84,14 +97,26 @@ import os
 import re
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 MAX_REFUSALS = 2
+LOG_ENV = "ZETHUS_STOP_GUARD_LOG"
+LOG_CLIP = 300  # characters kept of each closing line in the run log
 
 HEADER_RE = re.compile(r"^\s*(?:\*\*)?(?:Stage \d\b|Answering your question)", re.IGNORECASE)
-STOPPED_RE = re.compile(r"^\s*(?:\*\*)?Stopped at:", re.IGNORECASE | re.MULTILINE)
-WHY_RE = re.compile(r"^\s*(?:\*\*)?Why:\s*(?P<why>.+)$", re.IGNORECASE | re.MULTILINE)
-NEXT_RE = re.compile(r"^\s*(?:\*\*)?Next:\s*(?P<next>.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+def label_re(label: str, group: str) -> re.Pattern:
+    """A closing-block line, however it is dressed: indented, bulleted, quoted, or bold with the
+    colon inside or outside (``**Why:**``, ``**Why**:``, ``- Why:``, ``> Why:``)."""
+    return re.compile(rf"^[ \t]*(?:>[ \t]*)?(?:[-*+][ \t]+)?(?:\*\*|__)?{label}(?:\*\*|__)?[ \t]*:"
+                      rf"(?:\*\*|__)?[ \t]*(?P<{group}>(?:.*\S)?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
+
+
+STOPPED_RE = label_re("Stopped at", "stopped")
+WHY_RE = label_re("Why", "why")
+NEXT_RE = label_re("Next", "next")
 # The reasons the agent file lists for ending a turn. A Why that only reports progress
 # ("committed", "gates green", "phase done") names none of these.
 STAGE_RE = re.compile(r"^\s*(?:\*\*)?Stage (\d)\b", re.IGNORECASE)
@@ -167,6 +192,23 @@ WALLS = ("sign-off", "sign off", "signoff", "approval", "approve", "decision", "
          "question", "citation", "cite", "conflict", "fetch", "refus", "stuck", "merge",
          "waiting for your", "waiting on you", "change is done", "work is done", "goal is complete",
          "no further phase")
+# The person's answers or decisions named as the blocker, read on the Stopped at: and Next: lines
+# ("awaiting scope and auth decisions", "apply your answers", "once you answer"). Test results, CI
+# and a build are not the person's to give, so "awaiting the test results" is not this.
+AWAITS_ANSWERS_RE = re.compile(
+    r"\b(?:await\w*|waiting (?:on|for)|pending|blocked on|until)\b[^.\n]{0,80}?"
+    r"\b(?:answers?|decisions?|choices?|rulings?|confirmation|go-ahead|your input)\b"
+    r"|\byour\s+(?:[\w-]+[ ,]+){0,5}?(?:answers?|decisions?|choices?|rulings?|confirmation|go-ahead"
+    r"|repl(?:y|ies))\b"
+    r"|\b(?:once|after|when|until) you(?:'ve| have)? (?:answer|decide|choose|confirm|reply|pick|rule)\w*\b",
+    re.IGNORECASE)
+# The questions themselves, listed before the closing block: a line asking one (a question mark at
+# the end of a clause, not inside a URL), or a numbered list under a line that names questions or
+# decisions ("Decisions needed from you:").
+QUESTION_LINE_RE = re.compile(r"\?(?=[\s*_)\]]|$)")
+NUMBERED_RE = re.compile(r"^[ \t]*(?:>[ \t]*)?(?:\*\*|__)?\d+[.)][ \t]+")
+ASKS_HEADING_RE = re.compile(r"\b(?:questions?|decisions?|choices|need(?:ed)? from you|your input"
+                             r"|for you to (?:answer|decide|confirm|choose))\b", re.IGNORECASE)
 
 
 def texts(node: object) -> list[str]:
@@ -267,17 +309,83 @@ def names_human_only_wall(reason: str) -> bool:
     or an auth refusal (401, 403, denied, forbidden), which is that same wall read off the wire.
     A 403 on a read is not a retry away; it is a grant away.
     """
-    return bool(HUMAN_ONLY_RE.search(reason) or AUTH_REFUSAL_RE.search(reason))
+    return bool(human_only_words(reason))
 
 
-def is_real_stop(reply: str) -> bool:
+def human_only_words(reason: str) -> str:
+    """The words :func:`names_human_only_wall` matched, for the run log; ``""`` if none."""
+    m = HUMAN_ONLY_RE.search(reason) or AUTH_REFUSAL_RE.search(reason)
+    return m.group(0) if m else ""
+
+
+def block_line(reply: str, rx: re.Pattern, group: str) -> str:
+    """The last ``Stopped at:`` / ``Next:`` / ``Why:`` value in the closing lines, or ``""``."""
+    found = [m.group(group) for m in rx.finditer(closing_lines(reply))]
+    return found[-1].strip() if found else ""
+
+
+def awaits_persons_answers(reply: str) -> str:
+    """The words on the ``Stopped at:`` or ``Next:`` line naming the person's answers or decisions as
+    what the stop waits on (``""`` if none). "Next: apply your answers, then run the smoke test" is
+    a step that starts from their answers, not one the agent can take now."""
+    for line in (block_line(reply, STOPPED_RE, "stopped"), block_line(reply, NEXT_RE, "next")):
+        m = AWAITS_ANSWERS_RE.search(line)
+        if m:
+            return m.group(0)
+    return ""
+
+
+def questions_listed(reply: str) -> bool:
+    """The reply lists, before its closing block, the questions it waits on.
+
+    A line that asks one counts (a question mark ending a clause, so not a URL's query string), and
+    so does a numbered list under a line naming questions or decisions, which is how an option list
+    without question marks reads ("Decisions needed from you:" then "1. Deliverable: A or B").
+    """
+    lines = reply.splitlines()
+    starts = [i for i, line in enumerate(lines) if STOPPED_RE.match(line)]
+    body = lines[:starts[-1]] if starts else lines
+    if any(QUESTION_LINE_RE.search(line) for line in body):
+        return True
+    return (any(NUMBERED_RE.match(line) for line in body)
+            and any(ASKS_HEADING_RE.search(line) for line in body))
+
+
+def stop_rule(reply: str) -> str:
+    """Which listed stop the closing block names, as ``rule:matched words``; ``""`` if none.
+
+    The ``Why:`` is read first: a wall word, something only the person or an admin can give, or a
+    background command with the wait stated. Then the ``Stopped at:`` / ``Next:`` lines, for a stop
+    that waits on the person's answers or decisions, which counts only with the questions listed
+    (case (b): a question the agent can't answer with a citation, listed with what it checked).
+    """
     tail = closing_lines(reply)
     why = WHY_RE.search(tail)
     if not (STOPPED_RE.search(tail) and why):
-        return False
+        return ""
     reason = why.group("why").lower()
-    return (any(w in reason for w in WALLS) or names_human_only_wall(reason) or bool(
-        BACKGROUND_WHY_RE.search(reason) and WAITED_RE.search(tail.lower())))
+    wall = next((w for w in WALLS if w in reason), "")
+    if wall:
+        return f"wall-word:{wall}"
+    human = human_only_words(reason)
+    if human:
+        return f"human-only:{human}"
+    if BACKGROUND_WHY_RE.search(reason) and WAITED_RE.search(tail.lower()):
+        return "background-waited"
+    awaited = awaits_persons_answers(reply)
+    if awaited and questions_listed(reply):
+        return f"awaits-answers:{awaited}"
+    return ""
+
+
+def is_real_stop(reply: str) -> bool:
+    return bool(stop_rule(reply))
+
+
+def unlisted_questions(reply: str) -> bool:
+    """The stop waits on the person's answers but the reply doesn't list the questions."""
+    return (not is_real_stop(reply) and bool(STOPPED_RE.search(closing_lines(reply)))
+            and bool(awaits_persons_answers(reply)) and not questions_listed(reply))
 
 
 def waits_on_background(reply: str) -> bool:
@@ -374,6 +482,11 @@ CI_REASON = ("Zethus: the change isn't done while CI is red on its PR, and fixin
              "reproduce it locally, fix it on that phase's branch, re-run `run-local-gates`, push, "
              "and say in a PR comment what failed and what fixed it (zethus-pr-description, step 4). "
              "Only merging, or waiting out or waiving a check, is the person's call. ")
+QUESTIONS_REASON = ("Zethus: that stop waits on the person's answers but doesn't list the questions. "
+                    "Answer from the repo, with a citation, anything you can, and carry on with it. "
+                    "For the rest, list every question you need answered above the closing block, "
+                    "numbered, each ready to answer (its options and your recommendation, and what "
+                    "you already checked), then close with the Stopped at / Next / Why block. ")
 
 
 def next_action(reply: str) -> str:
@@ -393,41 +506,66 @@ def outbound_approval_wall(reply: str) -> bool:
         r"(?:push|rebase|pr creation|force-push) approval)", why_of(reply)))
 
 
+def labor_rule(reply: str) -> tuple[str, str]:
+    """A stop that hands the person the agent's own work: ``(reason, rule)``, or ``("", "")``."""
+    if hands_off_work(reply):
+        return HANDOFF_REASON, "hand-off"
+    if bare_fetch_stop(reply):
+        return FETCH_REASON, "bare-fetch"
+    if done_over_red_ci(reply):
+        return CI_REASON, "done-over-red-ci"
+    return "", ""
+
+
 def refuse(event: dict, reply: str) -> str:
     """The block decision, or ``""`` to let the turn end."""
-    if not is_zethus_turn(reply) or person_moved_wait(event):
-        return ""
+    return decide_stop(event, reply)[0]
+
+
+def decide_stop(event: dict, reply: str) -> tuple[str, str]:
+    """``(block decision or "", rule)``: the rule names which test decided, for the run log."""
+    if not is_zethus_turn(reply):
+        return "", "allow:not-a-zethus-turn"
+    if person_moved_wait(event):
+        return "", "allow:person-moved-wait"
     if outbound_approval_wall(reply):
-        return ""  # outbound approval walls override the progress/hand-off heuristics
+        return "", "stop:outbound-approval"  # overrides the progress/hand-off heuristics
     gate_ask = asks_to_defer_gate_fix(reply)
     base_ask = not gate_ask and asks_about_pre_existing(reply)
     rebase_ask = hands_back_rebase(reply)
-    labor = (HANDOFF_REASON if hands_off_work(reply) else FETCH_REASON if bare_fetch_stop(reply)
-             else CI_REASON if done_over_red_ci(reply) else "")
-    if is_real_stop(reply) and not gate_ask and not base_ask and not rebase_ask and not labor:
-        return ""
+    labor, labor_name = labor_rule(reply)
+    real = stop_rule(reply)
+    if real and not gate_ask and not base_ask and not rebase_ask and not labor:
+        return "", f"stop:{real}"
+    unlisted = unlisted_questions(reply)
+    rule = ("refuse:gate-ask" if gate_ask else "refuse:pre-existing" if base_ask
+            else "refuse:stale-base" if rebase_ask else f"refuse:{labor_name}" if labor
+            else "refuse:unlisted-questions" if unlisted
+            else "refuse:background-wait" if waits_on_background(reply) else "refuse:progress-point")
     counter = refusals_file(event)
     try:
         seen = int(counter.read_text(encoding="utf-8").strip() or "0")
     except (OSError, ValueError):
         seen = 0
     if seen >= MAX_REFUSALS:
-        return ""
+        return "", f"allow:refusal-cap ({rule})"
     counter.write_text(str(seen + 1), encoding="utf-8")
-    if gate_ask:
+    return refusal(reply, rule, labor, seen), rule
+
+
+def refusal(reply: str, rule: str, labor: str, seen: int) -> str:
+    """The block decision's JSON for ``rule``, the ``seen``-th refusal so far."""
+    count = f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)"
+    if rule == "refuse:gate-ask":
         reason = ("Zethus: don't ask leave to move a failing gate's remediation into this phase. Every "
                   "local gate is green before a phase pushes, whatever the phase plan says, so fix the "
                   "failing gate now, in this phase, with the smallest change that turns it green, then "
                   "re-run `run-local-gates` and push. Say in the phase's report that the fix was pulled "
                   "forward and why. The one exception is a `push-red` ruling already approved in the "
-                  "spec's Gate remediation section; the gate script says when one applies. "
-                  f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)")
-        return json.dumps({"decision": "block", "reason": reason})
-    if base_ask:
-        reason = (PRE_EXISTING_REASON
-                  + f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)")
-        return json.dumps({"decision": "block", "reason": reason})
-    if rebase_ask:
+                  "spec's Gate remediation section; the gate script says when one applies. ")
+    elif rule == "refuse:pre-existing":
+        reason = PRE_EXISTING_REASON
+    elif rule == "refuse:stale-base":
         reason = ("Zethus: a stale base is not a stop, and the rebase is not the person's to do. Bring "
                   "the branch up to date yourself, after asking for approval if published: rebase onto origin/<base> (a stack from its top "
                   "with --update-refs), resolve any conflicts keeping both sides' intent, re-run "
@@ -435,98 +573,137 @@ def refuse(event: dict, reply: str) -> str:
                   "and ask for specific force-push approval before pushing with --force-with-lease, saying in the PR that it was "
                   "rebased. Then carry on. Stop only if the fetch fails, or a conflict needs a decision "
                   "the spec and the diff can't make; then name the hunk and why, with the rebase paused "
-                  "cleanly or aborted. The steps are in pre-push-gates, \"Bring a stale branch up to date\". "
-                  f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)")
-        return json.dumps({"decision": "block", "reason": reason})
-    if labor:
-        reason = labor + f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)"
-        return json.dumps({"decision": "block", "reason": reason})
-    if waits_on_background(reply):
+                  "cleanly or aborted. The steps are in pre-push-gates, \"Bring a stale branch up to date\". ")
+    elif labor:
+        reason = labor
+    elif rule == "refuse:unlisted-questions":
+        reason = QUESTIONS_REASON
+    elif rule == "refuse:background-wait":
         reason = ("Zethus: a command running in the background is not a stop. Don't end the turn to wait "
                   "for it: block on the harness's output read for it (`read_powershell` with its shellId "
                   "and delay 600 on the Copilot CLI; it returns as soon as the command exits), again "
                   "and again until it exits, with no narration per wait, then carry on. If it has outlived the wait bound, close with the "
                   "Stopped at / Next / Why block, saying the command is still running in the background "
-                  "and how long you waited. "
-                  f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)")
-        return json.dumps({"decision": "block", "reason": reason})
-    reason = (f"Zethus: that turn ended at a progress point, not a stop. A finished phase, a commit or "
-              f"a passing gate never ends a turn. Next action: {next_action(reply)}. Do it now, in this "
-              "turn, and keep going through everything you can do until the session's goal is complete "
-              "or you reach (a) an approval wall the process requires, or (b) a question you can't answer "
-              "with a citation. Then list every such item together, ready to act on, close with the "
-              "Stopped at / Next / Why block, and carry on with any unblocked work in parallel. "
-              f"(Refusal {seen + 1} of {MAX_REFUSALS}; after that the turn is let through.)")
-    return json.dumps({"decision": "block", "reason": reason})
+                  "and how long you waited. ")
+    else:
+        reason = (f"Zethus: that turn ended at a progress point, not a stop. A finished phase, a commit or "
+                  f"a passing gate never ends a turn. Next action: {next_action(reply)}. Do it now, in this "
+                  "turn, and keep going through everything you can do until the session's goal is complete "
+                  "or you reach (a) an approval wall the process requires, or (b) a question you can't answer "
+                  "with a citation. Then list every such item together, ready to act on, close with the "
+                  "Stopped at / Next / Why block, and carry on with any unblocked work in parallel. ")
+    return json.dumps({"decision": "block", "reason": reason + count})
 
 
 def remind(event: dict) -> str:
     """For the next prompt: ``additionalContext`` if the last turn ended without a real stop."""
-    reply = last_reply(event)
-    if not reply or not is_zethus_turn(reply) or person_moved_wait(event):
-        return ""
-    if NOTIFICATION_RE.search(str(event.get("prompt") or "")):
-        return ""  # the harness resuming a turn that waited on a command; the wait is over
-    if outbound_approval_wall(reply):
-        return ""
-    if asks_to_defer_gate_fix(reply):
-        text = ("Zethus: your last turn asked leave to move a failing gate's remediation into the phase. "
-                "Don't wait for it: fix the failing gate in the phase being pushed, as small a fix as "
-                "turns it green, re-run `run-local-gates`, and say in the phase's report that the fix "
-                "was pulled forward. Unless this message is a question, do that first.")
-        return json.dumps({"additionalContext": text,
-                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                  "additionalContext": text}})
-    if asks_about_pre_existing(reply):
-        text = ("Zethus: your last turn asked leave to fix or skip a gate failure that was already on "
-                "the base. Unless this message is a question, do that first: "
-                + PRE_EXISTING_REASON.split(": ", 1)[1].strip())
-        return json.dumps({"additionalContext": text,
-                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                  "additionalContext": text}})
-    if hands_back_rebase(reply):
-        text = ("Zethus: your last turn stopped for a stale base, which is not a stop. Unless this "
-                "message is a question, ask before a published rebase, then rebase the branch yourself first (pre-push-gates, \"Bring a "
-                "stale branch up to date\"), re-run base-freshness and the gates, then carry on.")
-        return json.dumps({"additionalContext": text,
-                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                  "additionalContext": text}})
-    labor = (HANDOFF_REASON if hands_off_work(reply) else FETCH_REASON if bare_fetch_stop(reply)
-             else CI_REASON if done_over_red_ci(reply) else "")
-    if labor:
-        text = ("Zethus: your last turn stopped for a job that was yours. Unless this message is a "
-                "question, do that first. " + labor.split(": ", 1)[1])
-        return json.dumps({"additionalContext": text,
-                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                  "additionalContext": text}})
-    if is_real_stop(reply):
-        return ""
-    if waits_on_background(reply):
-        text = ("Zethus: your last turn ended to wait on a background command, which is not a stop. Unless "
-                "this message is a question, resume the wait first: block on the harness's output read "
-                "for it (`read_powershell` with its shellId and delay 600 on the Copilot CLI) until it "
-                "exits, then carry on.")
-        return json.dumps({"additionalContext": text,
-                           "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                  "additionalContext": text}})
-    text = ("Zethus: your last turn ended at a progress point, not a listed stop. Unless this message "
-            f"is a question (answer that first and say plainly that you stopped early), continue with "
-            f"{next_action(reply)} before anything else, and keep going until the goal is complete or "
-            "you reach an approval wall or a question you can't answer with a citation; then present "
-            "all of those together.")
+    return decide_prompt(event)[0]
+
+
+def context(text: str) -> str:
     return json.dumps({"additionalContext": text,
                        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                               "additionalContext": text}})
 
 
+def decide_prompt(event: dict, reply: str | None = None) -> tuple[str, str]:
+    """``(additionalContext JSON or "", rule)``: the rule names which test decided, for the run log."""
+    reply = last_reply(event) if reply is None else reply
+    if not reply or not is_zethus_turn(reply):
+        return "", "none:not-a-zethus-turn"
+    if person_moved_wait(event):
+        return "", "none:person-moved-wait"
+    if NOTIFICATION_RE.search(str(event.get("prompt") or "")):
+        return "", "none:completion-notification"  # the harness resuming a turn that waited
+    if outbound_approval_wall(reply):
+        return "", "stop:outbound-approval"
+    if asks_to_defer_gate_fix(reply):
+        return context(
+            "Zethus: your last turn asked leave to move a failing gate's remediation into the phase. "
+            "Don't wait for it: fix the failing gate in the phase being pushed, as small a fix as "
+            "turns it green, re-run `run-local-gates`, and say in the phase's report that the fix "
+            "was pulled forward. Unless this message is a question, do that first."), "remind:gate-ask"
+    if asks_about_pre_existing(reply):
+        return context(
+            "Zethus: your last turn asked leave to fix or skip a gate failure that was already on "
+            "the base. Unless this message is a question, do that first: "
+            + PRE_EXISTING_REASON.split(": ", 1)[1].strip()), "remind:pre-existing"
+    if hands_back_rebase(reply):
+        return context(
+            "Zethus: your last turn stopped for a stale base, which is not a stop. Unless this "
+            "message is a question, ask before a published rebase, then rebase the branch yourself first (pre-push-gates, \"Bring a "
+            "stale branch up to date\"), re-run base-freshness and the gates, then carry on."), "remind:stale-base"
+    labor, labor_name = labor_rule(reply)
+    if labor:
+        return context("Zethus: your last turn stopped for a job that was yours. Unless this message is a "
+                       "question, do that first. " + labor.split(": ", 1)[1]), f"remind:{labor_name}"
+    real = stop_rule(reply)
+    if real:
+        return "", f"stop:{real}"
+    if unlisted_questions(reply):
+        return context("Zethus: your last turn stopped for the person's answers without listing the "
+                       "questions. Unless this message answers them, do that first: "
+                       + QUESTIONS_REASON.split(": ", 1)[1].split(". ", 1)[1].strip()
+                       ), "remind:unlisted-questions"
+    if waits_on_background(reply):
+        return context(
+            "Zethus: your last turn ended to wait on a background command, which is not a stop. Unless "
+            "this message is a question, resume the wait first: block on the harness's output read "
+            "for it (`read_powershell` with its shellId and delay 600 on the Copilot CLI) until it "
+            "exits, then carry on."), "remind:background-wait"
+    return context(
+        "Zethus: your last turn ended at a progress point, not a listed stop. Unless this message "
+        f"is a question (answer that first and say plainly that you stopped early), continue with "
+        f"{next_action(reply)} before anything else, and keep going until the goal is complete or "
+        "you reach an approval wall or a question you can't answer with a citation; then present "
+        "all of those together."), "remind:progress-point"
+
+
+def log_path() -> Path | None:
+    """Where the run log goes: ``$ZETHUS_STOP_GUARD_LOG``, else ``~/.copilot/zethus/logs/stop-guard.log``
+    (beside the identity log); ``off`` means no log."""
+    value = os.environ.get(LOG_ENV, "").strip()
+    if value.lower() == "off":
+        return None
+    return Path(value).expanduser() if value else Path.home() / ".copilot" / "zethus" / "logs" / "stop-guard.log"
+
+
+def write_log(mode: str, event: dict, reply: str, out: str, rule: str) -> None:
+    """Append one JSON line saying what this run decided, which rule decided it and the closing lines
+    it read. Never raises: a log that can't be written must not cost a turn."""
+    path = log_path()
+    if path is None:
+        return
+    clip = lambda s: s if len(s) <= LOG_CLIP else s[:LOG_CLIP] + "…"  # noqa: E731
+    verdict = (("refuse" if out else "allow") if mode != "prompt" else ("remind" if out else "none"))
+    row = {"ts": datetime.now().isoformat(timespec="seconds"), "mode": mode,
+           "session": str(event.get("sessionId") or event.get("session_id") or ""),
+           "verdict": verdict, "rule": rule,
+           "stopped_at": clip(block_line(reply, STOPPED_RE, "stopped")),
+           "next": clip(block_line(reply, NEXT_RE, "next")),
+           "why": clip(block_line(reply, WHY_RE, "why"))}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def main(argv: list[str]) -> int:
+    mode, event, reply, out, rule = "stop", {}, "", "", ""
     try:
         mode = argv[1] if len(argv) > 1 else "stop"
         event = json.loads(sys.stdin.read() or "{}")
         event = event if isinstance(event, dict) else {}
-        out = remind(event) if mode == "prompt" else refuse(event, last_reply(event))
+        reply = last_reply(event)
+        out, rule = decide_prompt(event, reply) if mode == "prompt" else decide_stop(event, reply)
+    except Exception as exc:  # fail-open: the turn ends, the log says why
+        out, rule = "", f"error:{type(exc).__name__}"
+    try:
+        write_log(mode, event, reply, out, rule)
     except Exception:
-        return 0
+        pass
     if out:
         print(out)
     return 0
