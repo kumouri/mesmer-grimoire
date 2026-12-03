@@ -46,6 +46,8 @@ def prompts() -> dict[str, str]:
             "agent (plugin-root mirror)": MIRROR.read_text(encoding="utf-8"),
             "working agreement": (KIT / "copilot-instructions.md").read_text(encoding="utf-8")}
 
+# The hook logs each run to the user's home by default; a test run keeps out of that log.
+NO_LOG = {**os.environ, "ZETHUS_STOP_GUARD_LOG": "off"}
 
 class RulePresent(unittest.TestCase):
     def test_agent_and_mirror_carry_the_whole_rule(self):
@@ -140,14 +142,16 @@ class StopGuard(unittest.TestCase):
         self.assertEqual(guard.last_reply(self.event(PROGRESS)), PROGRESS)
         self.assertEqual(guard.last_reply({"transcriptPath": "/no/such/file"}), "")
         r = subprocess.run([sys.executable, str(GUARD), "stop"], input="not json",
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=NO_LOG)
         self.assertEqual((r.returncode, r.stdout), (0, ""))
 
     def test_main_blocks_end_to_end_and_prompt_mode_reminds(self):
         ev = json.dumps(self.event(PROGRESS))
-        r = subprocess.run([sys.executable, str(GUARD), "stop"], input=ev, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(GUARD), "stop"], input=ev, capture_output=True, text=True,
+                           env=NO_LOG)
         self.assertEqual(json.loads(r.stdout)["decision"], "block")
-        r = subprocess.run([sys.executable, str(GUARD), "prompt"], input=ev, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(GUARD), "prompt"], input=ev, capture_output=True, text=True,
+                           env=NO_LOG)
         self.assertIn("progress point", json.loads(r.stdout)["additionalContext"])
 
     def test_registered_for_both_events_in_both_layouts(self):
