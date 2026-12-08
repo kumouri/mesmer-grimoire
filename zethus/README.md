@@ -335,7 +335,7 @@ plugin list, and installing in one does not install in another. `install.py --us
 
 | Install | Copilot CLI | VS Code | IntelliJ |
 |---|---|---|---|
-| **Plugin, installed in that host** | Agent, skills, working agreement, `sessionStart` hook (with the version line), `agentStop` and `userPromptSubmitted` stop guard | Same, hooks in preview | Agent, skills and hooks listed; hooks not yet seen running |
+| **Plugin, installed in that host** | Agent, skills, working agreement, `sessionStart` hook (with the version line), `agentStop` and `userPromptSubmitted` stop guard, outbound approval guard | Same, hooks in preview | Agent, skills and hooks listed; hooks not yet seen running |
 | **`install.py --user`** (no plugin) | Agent, skills, working agreement. No hooks, so no version line and no stop guard | Same | Same, from `~/.copilot/agents`, `skills` and `instructions` |
 | **`install.py --target`** (repo) | Same as `--user`, for that repo, committed | Same | Same |
 | **Plugin in the CLI only, plus `--migrate-to-plugin`** | Everything the plugin gives | Nothing, unless also installed there | Agent only, because the migration keeps the user-level agent; skills and agreement are gone until the plugin is added in IntelliJ |
