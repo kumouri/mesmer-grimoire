@@ -3,8 +3,17 @@
 
 Only a successful question result can mint an approval. Bind it to the session,
 checkout, exact tool arguments, HEAD, refs, remote configuration and working diff.
-No subprocess uses a shell. Unknown results fail closed. This is a process guard,
-not a sandbox against an agent deliberately changing hooks or hiding shell code.
+No subprocess uses a shell. This is a process guard, not a sandbox against an agent
+deliberately changing hooks or hiding shell code.
+
+It refuses only what it can read: an approval it recorded that is now stale or no
+longer matches the call, a picker answer that held, and any unapproved call in a
+session whose host has already delivered a readable answer. When it cannot read an
+answer at all (no question tool in the session, a result shape it doesn't know, no
+result delivered, broken hook input) a refusal would be a wall the person cannot
+open from where they are. It then lets the call through, says once that this host
+is chat-approval only, and the agent's prose rule applies: ask in chat, proceed only
+on the person's explicit yes.
 """
 from __future__ import annotations
 
@@ -23,6 +32,10 @@ SHELLS = {"bash", "powershell", "Bash", "run_in_terminal", "terminal",
           "execute", "exec_command", "shell", "run_shell_command"}
 MARKER = "ZETHUS_APPROVAL:"
 TTL = 900
+LABELS = ("Push", "Force push", "Open PR", "Rebase", "Hold")
+CHAT_ONLY = ("Zethus: this host is chat-approval only (no question-tool answer the approval hook "
+             "can read), so the hook let this through. Ask in chat first, showing the same evidence "
+             "the question would, and proceed only on the person's explicit yes.")
 
 
 def digest(value) -> str:
@@ -83,6 +96,54 @@ def state_path(event: dict) -> Path:
         raise ValueError("session and cwd are required")
     key = digest([sid, str(Path(event["cwd"]).resolve())])
     return Path(tempfile.gettempdir()) / ("zethus-approval-" + key + ".json")
+
+
+def host_path(event: dict) -> Path:
+    """Per session: whether its host delivered a readable answer, and whether the note was given."""
+    sid = event.get("sessionId", event.get("session_id"))
+    if not sid:
+        raise ValueError("session is required")
+    return Path(tempfile.gettempdir()) / ("zethus-approval-host-" + digest([sid]) + ".json")
+
+
+def host_state(event: dict) -> dict:
+    try:
+        data = json.loads(host_path(event).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def note_host(event: dict, **seen) -> None:
+    host = host_state(event)
+    if any(host.get(k) != v for k, v in seen.items()):
+        host.update(seen)
+        host_path(event).write_text(json.dumps(host), encoding="utf-8")
+
+
+def outcome(success: bool, answer: str, label: str) -> str:
+    """``approved``, ``refused`` (another picker label, such as Hold) or ``unrecognised``."""
+    text = answer.strip()
+    if text.endswith(" (Recommended)"):
+        text = text[:-len(" (Recommended)")]
+    if not success or text not in LABELS:
+        return "unrecognised"
+    return "approved" if text == label else "refused"
+
+
+def chat_only(event: dict) -> dict:
+    """Let the call through; say once per session that approval here is in chat."""
+    log("chat-approval only: no readable answer; allowed")
+    if host_state(event).get("noted"):
+        return {}
+    note_host(event, noted=True)
+    return {"additionalContext": CHAT_ONLY,
+            "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": CHAT_ONLY}}
+
+
+def log(text: str) -> None:
+    # Never include arguments, paths or credentials in the diagnostic log.
+    print(f"Zethus approval guard: {text}", file=sys.stderr)
 
 
 def question_action(args: dict) -> tuple[str, dict]:
@@ -164,10 +225,14 @@ def handle(event: dict, mode: str) -> dict:
             answer = result.get("textResultForLlm", result.get("text_result_for_llm", ""))
             success = result.get("resultType", result.get("result_type")) == "success"
             # Accept the picker label, optionally with its recommendation suffix.
-            # Unknown host result formats never grant permission.
-            record["approved"] = bool(success and record["question"] == digest(args)
-                                      and answer.strip() in (label, label + " (Recommended)"))
+            # An unknown result format never grants permission; it is not a refusal either.
+            verdict = outcome(success, str(answer), label) if record["question"] == digest(args) \
+                else "unrecognised"
+            record["approved"] = verdict == "approved"
+            record["outcome"] = verdict
             path.write_text(json.dumps(record), encoding="utf-8")
+            if verdict != "unrecognised":
+                note_host(event, readable=True)  # this host's answers reach the hook
         return {}
     if mode != "pre" or not action(name, args):
         return {}
@@ -180,23 +245,47 @@ def handle(event: dict, mode: str) -> dict:
                 "Force pushes require git push --force-with-lease=refs/heads/BRANCH:OLD_SHA "
                 "REMOTE HEAD:refs/heads/BRANCH so a changed remote tip is refused by git."}
     path = state_path(event)
+    record = {}
     try:
         # Atomic rename consumes once, even for simultaneous identical calls.
         consumed = path.with_suffix(".consumed")
         path.replace(consumed)
         record = json.loads(consumed.read_text(encoding="utf-8"))
         consumed.unlink()
-        if (record.get("approved") is True and 0 <= time.time() - record["created"] <= TTL
-                and record["fingerprint"] == snapshot(event, name, args)):
-            return {}  # normal host permissions still apply
-    except (OSError, ValueError, KeyError):
-        pass
-    return {"permissionDecision": "deny", "permissionDecisionReason":
-            "Zethus: ask with the question tool before this exact action. Include branch, remote, "
-            "commits and gates for a push; title, base and no merge for a PR; remote commits "
-            "replaced for a force push; published branches rewritten for a rebase. "
-            "Embed ZETHUS_APPROVAL: followed by the exact toolName/toolArgs JSON in the question. "
-            "See docs/outbound-approval.md. One answer covers one invocation."}
+    except (OSError, ValueError):
+        record = {}
+    if not isinstance(record, dict):
+        record = {}
+    if record.get("approved") is True:
+        # A readable approval: only the exact, unchanged, fresh call may use it.
+        try:
+            if (0 <= time.time() - record["created"] <= TTL
+                    and record["fingerprint"] == snapshot(event, name, args)):
+                return {}  # normal host permissions still apply
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            pass
+        return deny("Zethus: the approval for this action is stale or no longer matches it (a "
+                    "different command, HEAD, ref, remote, diff or checkout, or more than fifteen "
+                    "minutes old). Ask again for this exact call.")
+    if record.get("outcome") == "refused":
+        return deny("Zethus: the person's answer held this action. Don't run it unless they "
+                    "approve it in a new question.")
+    if record.get("outcome") == "unrecognised":
+        return chat_only(event)  # an answer arrived that it can't read: never a wall
+    if host_state(event).get("readable"):
+        return deny("Zethus: ask with the question tool before this exact action; this session's "
+                    "question answers reach the hook. " + EVIDENCE)
+    return chat_only(event)
+
+
+EVIDENCE = ("Include branch, remote, commits and gates for a push; title, base and no merge for a "
+            "PR; remote commits replaced for a force push; published branches rewritten for a "
+            "rebase. Embed ZETHUS_APPROVAL: followed by the exact toolName/toolArgs JSON in the "
+            "question. See docs/outbound-approval.md. One answer covers one invocation.")
+
+
+def deny(reason: str) -> dict:
+    return {"permissionDecision": "deny", "permissionDecisionReason": reason}
 
 
 def main() -> int:
@@ -205,14 +294,12 @@ def main() -> int:
         event = json.load(sys.stdin)
         output = handle(event, mode)
     except Exception as exc:
-        # Never include arguments, paths or credentials in the diagnostic log.
-        print(f"Zethus approval guard: {type(exc).__name__}", file=sys.stderr)
-        output = {"permissionDecision": "deny", "permissionDecisionReason":
-                  "Zethus cannot verify approval; action held. Check hook input/state."} if mode == "pre" else {}
+        # It cannot read this event, so it cannot verify anything: never a wall.
+        log(f"{type(exc).__name__}; cannot verify, default permissions apply")
+        output = {}
     if output:
         print(json.dumps(output))
-    print(f"Zethus approval guard: {mode} "
-          f"{output.get('permissionDecision', 'default permissions')}", file=sys.stderr)
+    log(f"{mode} {output.get('permissionDecision', 'default permissions')}")
     return 0
 
 

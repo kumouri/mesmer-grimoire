@@ -7,7 +7,7 @@ description: Run every lint, build and test gate CI would run, locally on the wo
 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
-**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+**Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
 The push question names the branch, remote, commits going up and gate result; recommend
 **Push** when green, and offer **Hold**. One answer covers one push, including retries.
 Ask before rebasing a published branch; then ask separately before each force push, naming

@@ -206,6 +206,8 @@ or ask. Never guess one.
 ## Outbound approval
 
 - Before every push, PR creation and published-branch rebase, ask with the question tool and wait.
+  With no question tool in this session, ask in chat with the same content and act on the person's
+  explicit yes. Never tell them to switch to another session or host to answer.
   A push question names branch, remote, commits and gate result; recommend Push when green.
   A PR question gives title and base and says it will not merge. One answer covers one action.
   Force pushes, including `--force-with-lease`, need specific approval naming remote commits replaced.

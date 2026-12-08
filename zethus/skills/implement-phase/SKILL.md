@@ -7,7 +7,7 @@ description: Implement exactly one phase of a signed-off spec on its own branch 
 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
-**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+**Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
 Ask before rebasing a published branch; then ask separately before each force push, naming
 the remote commits it replaces. This overrides automatic push/rebase instructions below,
 including CI fixes, stack updates and `pr-later` backups. Follow

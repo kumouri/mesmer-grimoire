@@ -10,7 +10,7 @@ rest: the examples, formats and edge cases that would otherwise push it toward C
 30,000-character limit on an agent prompt. Nothing here overrides the agent file. If the two ever
 disagree, the agent file wins, and the disagreement is a bug to fix
 ([why the file has a budget](../../docs/agent-file-budget.md)).
-**Approval walls:** before every push and PR creation, ask with the question tool and wait.
+**Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
 Ask before rebasing a published branch; then ask separately before each force push, naming
 the remote commits it replaces. This overrides automatic push/rebase instructions below,
 including CI fixes, stack updates and `pr-later` backups. Follow
