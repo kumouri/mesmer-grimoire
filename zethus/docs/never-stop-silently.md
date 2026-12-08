@@ -310,6 +310,25 @@ questions it should have answered gets through, as a `Why:` naming a wall it has
 The trade is the one made on 2026-11-30: a refused real stop pushes the agent to act on answers it
 doesn't have.
 
+## Addendum, 2026-12-08: a sign-off stop with nothing running
+
+Ceryce's report, paraphrased: after a rebase and a freshness check, a Copilot session ended its turn
+at Stage 1 to wait for her sign-off, with no command running. The guard refused it with the
+background-wait reason, and the agent went listing shell sessions instead of answering her.
+
+Two gaps lined up. `stop_rule()` read the sign-off only as ASCII words on the `Why:` line, so a
+`Why:` written with the non-breaking hyphen GPT models use ("sign‑off"), or a sign-off named only on
+the `Stopped at:` line, was not a stop. The turn then fell to `waits_on_background()`, which decided
+"background" from the closing lines' words ("background shell", a `shellId`) and never asked whether
+anything was still running. Neither came from a recent change: the guard was unchanged since
+2026-12-03, and the rebase's and freshness check's shells put those words in the reply.
+
+| What changed | How |
+|---|---|
+| [`stop_guard.py`](../com.github.copilot/hooks/stop_guard.py) | `normalise()` folds typographic hyphens, dashes, quotes and non-breaking spaces to ASCII before any test. `stop_rule()` reads a sign-off or approval on the `Stopped at:` line as well as the `Why:`. `background_running()` gives the background-wait refusal only while the transcript shows a shell still running (or shows no shells at all, so only the words are left); `shell_states()` reads that off the Copilot CLI's results and completion notices |
+| [The agent file](../com.github.copilot/agents/zethus.agent.md) | One line: a skill that fails to load is reported once and the work continues, since Zethus needs no skill outside its kit. In the same session a skill from another plugin failed to load and the turn stalled |
+| `tests/test_zethus_signoff_idle_shell.py` | The reported stop, let through; a sign-off on the `Stopped at:` line; a shell that finished after the wait; and the controls: a real background command still refused with the wait reason, and background words over finished shells refused as a progress point |
+
 ## Options considered
 
 | Option | What it means | What it costs | |

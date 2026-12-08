@@ -77,7 +77,12 @@ inside a tool call (the output read), so this hook never sees it. What the hook 
 after the wait bound ran out. That ends the turn at a real stop only if its ``Why:`` says the command is
 still running in the background *and* the closing lines give how long was waited ("waited 30
 minutes"). "Waiting on the background install" with no duration is the silent stop, and is refused
-with a reason that says to block on the output read instead.
+with a reason that says to block on the output read instead. That refusal needs a command still
+running (:func:`background_running`): when the transcript shows shells and every one has finished,
+words like "background" or a ``shellId`` in the closing lines don't make a wait, so a sign-off stop
+that mentions the freshness check's shell is judged as the stop it is. A sign-off is read on the
+``Stopped at:`` line as well as the ``Why:``, and the reply's typography (the non-breaking hyphen
+GPT models write in "sign‑off", curly quotes) is folded to ASCII first (:func:`normalise`).
 
 The exception is a command the *person* moved to the background. The Copilot CLI then tells the
 model not to read it ("moved to background by the user … do NOT call any more tools for this
@@ -209,6 +214,28 @@ QUESTION_LINE_RE = re.compile(r"\?(?=[\s*_)\]]|$)")
 NUMBERED_RE = re.compile(r"^[ \t]*(?:>[ \t]*)?(?:\*\*|__)?\d+[.)][ \t]+")
 ASKS_HEADING_RE = re.compile(r"\b(?:questions?|decisions?|choices|need(?:ed)? from you|your input"
                              r"|for you to (?:answer|decide|confirm|choose))\b", re.IGNORECASE)
+# A sign-off or approval wall, read on the Stopped at: line as well as the Why: ("Stopped at: Stage 1
+# sign-off", "Why: the research needs your review before the spec").
+SIGNOFF_RE = re.compile(r"\b(?:sign[- ]?off|approv\w*|your (?:explicit )?(?:review|ok|okay|go-ahead"
+                        r"|confirmation))\b")
+# Typography a model writes that the ASCII patterns above can't see: the non-breaking hyphen GPT models
+# put in "sign‑off", other hyphens and dashes, curly quotes, and non-breaking spaces.
+TYPOGRAPHY = str.maketrans({"‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-",
+                            "−": "-", "­": "", "‘": "'", "’": "'", "“": '"',
+                            "”": '"', " ": " ", " ": " ", " ": " ", " ": " "})
+# A shell the transcript shows still running, and the results and calls that end one.
+SHELL_RUNNING_RE = re.compile(r"shellId:\s*([^\s>.,)]+)\)?\s+(?:is\s+)?still running"
+                              r"|(?:started|running) in (?:the )?background[^\n]{0,80}?shellId:\s*([^\s>.,)]+)"
+                              r"|shellId:\s*([^\s>.,)]+)\)?\s+(?:was\s+)?(?:started|detached|moved) (?:in|to) "
+                              r"(?:the )?background", re.IGNORECASE)
+SHELL_ENDED_RE = re.compile(r"shellId:\s*([^\s>.,)]+)\)?\s+(?:has\s+)?(?:completed|exited|failed|stopped"
+                            r"|was stopped|terminated|was killed|killed)", re.IGNORECASE)
+STOP_SHELL_TOOLS = ("stop_powershell", "stop_bash")
+
+
+def normalise(text: str) -> str:
+    """``text`` with the typography in ``TYPOGRAPHY`` folded to ASCII, so "sign‑off" is "sign-off"."""
+    return text.translate(TYPOGRAPHY)
 
 
 def texts(node: object) -> list[str]:
@@ -293,6 +320,53 @@ def person_moved_wait(event: dict) -> bool:
     return bool(moved)
 
 
+def shell_states(event: dict) -> tuple[bool, set[str]]:
+    """``(any shell seen, shells still running)``, read off the transcript in order.
+
+    A shell is running once a result says it is still running or went to the background, and stops
+    running at a completion notification, a final read, or a ``stop_*`` call naming it. A transcript
+    that can't be read, or shows no shell at all, gives ``(False, set())``: nothing to go on.
+    """
+    path = event.get("transcriptPath") or event.get("transcript_path")
+    if not path or not Path(str(path)).is_file():
+        return False, set()
+    seen, running = False, set()
+    with open(str(path), encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict):
+                continue
+            data = row.get("data") if isinstance(row.get("data"), dict) else row
+            args = data.get("arguments")
+            if (isinstance(args, dict) and args.get("shellId") is not None
+                    and str(data.get("toolName") or data.get("name") or "") in STOP_SHELL_TOOLS):
+                running.discard(str(args["shellId"]))
+            body = "\n".join(texts(row))
+            if SHELL_ID_RE.search(body):
+                seen = True
+            for m in SHELL_RUNNING_RE.finditer(body):
+                running.add(next(g for g in m.groups() if g))
+            for sid in list(running):
+                if shell_completed(row, body, sid):
+                    running.discard(sid)
+            for m in SHELL_ENDED_RE.finditer(body):
+                running.discard(m.group(1))
+    return seen, running
+
+
+def background_running(event: dict, reply: str) -> bool:
+    """The closing lines are about a background command, and the transcript doesn't show it finished.
+    A transcript whose shells have all finished overrules the words; with no shells in it, the words
+    decide."""
+    if not waits_on_background(reply):
+        return False
+    seen, running = shell_states(event)
+    return bool(running) or not seen
+
+
 def is_zethus_turn(reply: str) -> bool:
     return any(HEADER_RE.match(line) for line in reply.splitlines()[:6])
 
@@ -370,6 +444,9 @@ def stop_rule(reply: str) -> str:
     human = human_only_words(reason)
     if human:
         return f"human-only:{human}"
+    signoff = SIGNOFF_RE.search(reason) or SIGNOFF_RE.search(block_line(reply, STOPPED_RE, "stopped").lower())
+    if signoff:
+        return f"sign-off:{signoff.group(0)}"
     if BACKGROUND_WHY_RE.search(reason) and WAITED_RE.search(tail.lower()):
         return "background-waited"
     awaited = awaits_persons_answers(reply)
@@ -524,6 +601,7 @@ def refuse(event: dict, reply: str) -> str:
 
 def decide_stop(event: dict, reply: str) -> tuple[str, str]:
     """``(block decision or "", rule)``: the rule names which test decided, for the run log."""
+    reply = normalise(reply)
     if not is_zethus_turn(reply):
         return "", "allow:not-a-zethus-turn"
     if person_moved_wait(event):
@@ -541,7 +619,7 @@ def decide_stop(event: dict, reply: str) -> tuple[str, str]:
     rule = ("refuse:gate-ask" if gate_ask else "refuse:pre-existing" if base_ask
             else "refuse:stale-base" if rebase_ask else f"refuse:{labor_name}" if labor
             else "refuse:unlisted-questions" if unlisted
-            else "refuse:background-wait" if waits_on_background(reply) else "refuse:progress-point")
+            else "refuse:background-wait" if background_running(event, reply) else "refuse:progress-point")
     counter = refusals_file(event)
     try:
         seen = int(counter.read_text(encoding="utf-8").strip() or "0")
@@ -608,7 +686,7 @@ def context(text: str) -> str:
 
 def decide_prompt(event: dict, reply: str | None = None) -> tuple[str, str]:
     """``(additionalContext JSON or "", rule)``: the rule names which test decided, for the run log."""
-    reply = last_reply(event) if reply is None else reply
+    reply = normalise(last_reply(event) if reply is None else reply)
     if not reply or not is_zethus_turn(reply):
         return "", "none:not-a-zethus-turn"
     if person_moved_wait(event):
@@ -645,7 +723,7 @@ def decide_prompt(event: dict, reply: str | None = None) -> tuple[str, str]:
                        "questions. Unless this message answers them, do that first: "
                        + QUESTIONS_REASON.split(": ", 1)[1].split(". ", 1)[1].strip()
                        ), "remind:unlisted-questions"
-    if waits_on_background(reply):
+    if background_running(event, reply):
         return context(
             "Zethus: your last turn ended to wait on a background command, which is not a stop. Unless "
             "this message is a question, resume the wait first: block on the harness's output read "
