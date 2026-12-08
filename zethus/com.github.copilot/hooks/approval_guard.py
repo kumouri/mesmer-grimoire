@@ -24,6 +24,12 @@ it: a plain yes mints the same bound, one-use approval, a hold refuses, and anyt
 else is unreadable. That needs the host to give the hook the agent's last message (a
 transcript path or a last-message field); without one, nothing is minted.
 
+The checkout is the one the call names: the tool's cwd argument, else ``git -C <repo>`` or one
+leading ``Set-Location <repo>;`` / ``cd <repo>;`` / ``cd <repo> &&``, resolved against the event
+cwd. That cwd may be a workspace folder holding several repositories and not itself a checkout
+(IntelliJ workspaces), and some shell tools take no cwd at all, so the command must be able to
+carry it; every git call the hook makes runs in that named checkout.
+
 Every event is logged first, one JSON line, flushed per line, to
 ``~/.copilot/zethus/logs/approval-guard.log`` (``$ZETHUS_APPROVAL_GUARD_LOG`` moves it,
 ``off`` stops it): mode, hook event name, top-level keys, tool name, argument and result
@@ -122,9 +128,53 @@ def action(name: str, args: dict) -> str:
     return ""
 
 
+# The checkout a call names for itself. The shell tool has no cwd argument in some hosts and an
+# IntelliJ workspace session's cwd is the workspace root, not a checkout, so the command carries it:
+# ``git -C <repo> ...`` or one leading ``Set-Location <repo>;`` / ``cd <repo>;`` / ``cd <repo> &&``.
+_PATH = r"""(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"';|&`$<>]+))"""
+CD_RE = re.compile(r"^\s*(?:set-location(?:[ \t]+-(?:literal)?path)?|cd)[ \t]+" + _PATH
+                   + r"[ \t]*(?:;|&&)[ \t]*(\S.*)$", re.I | re.S)
+DASH_C_RE = re.compile(r"^(\s*git(?:\.exe)?)[ \t]+-C[ \t]+" + _PATH + r"([ \t]+\S.*)$", re.I | re.S)
+OVERRIDE_RE = re.compile(r"(?:\s-C(?:\s|\S)|--(?:git-dir|work-tree)(?:=|\s))")
+DYNAMIC_RE = re.compile(r"[;|&\n\r`$<>]")
+
+
+def split_checkout(command: str) -> tuple[str, str] | None:
+    """``(checkout path or "", the one bare git/gh command)``, or ``None`` when unreadable.
+
+    At most one checkout prefix (a ``cd``/``Set-Location`` or one ``git -C``), never both.
+    """
+    path, rest = "", command
+    match = CD_RE.match(command)
+    if match:
+        path, rest = next(g for g in match.groups()[:3] if g is not None), match[4]
+    match = DASH_C_RE.match(rest)
+    if match:
+        if path:
+            return None
+        path, rest = next(g for g in match.groups()[1:4] if g is not None), match[1] + match[5]
+    if any(c in path for c in "`$\r\n"):
+        return None
+    return path, rest.strip()
+
+
+def checkout(event: dict, args: dict) -> Path:
+    """The call's checkout: the tool's cwd argument, then the path the command names, both
+    relative to the event cwd (which may be a workspace folder that is not itself a checkout)."""
+    base = Path(event["cwd"]) / str(args.get("cwd", args.get("workdir", ".")))
+    command = args.get("command", args.get("script"))
+    parsed = split_checkout(command) if isinstance(command, str) else None
+    return (base / parsed[0]).resolve() if parsed and parsed[0] else base.resolve()
+
+
+def bare_command(args: dict) -> str:
+    command = args.get("command", args.get("script"))
+    parsed = split_checkout(command) if isinstance(command, str) else None
+    return parsed[1] if parsed else str(command or "")
+
+
 def snapshot(event: dict, name: str, args: dict) -> str:
-    base = Path(event["cwd"]).resolve()
-    cwd = str((base / str(args.get("cwd", args.get("workdir", ".")))).resolve())
+    cwd = str(checkout(event, args))
     evidence = []
     for command in (("rev-parse", "HEAD"), ("symbolic-ref", "--quiet", "HEAD"), ("show-ref",),
                     ("config", "--list"), ("diff", "HEAD"),
@@ -328,11 +378,15 @@ def simple_call(name: str, args: dict) -> bool:
     command = args.get("command", args.get("script"))
     if not isinstance(command, str):
         return False
-    # Deliberately conservative, even inside quotes: use a body file for PR text.
-    if re.search(r"[;|&\n\r`$<>]", command):
+    parsed = split_checkout(command)
+    if parsed is None:
         return False
-    if re.search(r"(?:\s-C(?:\s|\S)|--(?:git-dir|work-tree)(?:=|\s))", command):
-        return False  # make the intended checkout the tool's cwd instead
+    command = parsed[1]  # the checkout prefix, if any, is bound by snapshot(), not checked here
+    # Deliberately conservative, even inside quotes: use a body file for PR text.
+    if DYNAMIC_RE.search(command):
+        return False
+    if OVERRIDE_RE.search(command):
+        return False  # a second -C, or --git-dir/--work-tree: name the checkout once, in front
     if action(name, args) == "Force push":
         words = shlex.split(command)
         # Let the server enforce the very tip the person approved. Implicit
@@ -349,10 +403,13 @@ def unpublished_rebase(event: dict, name: str, args: dict) -> bool:
     """Only exempt the unambiguous current-branch form; never guess for stacks."""
     if action(name, args) != "Rebase":
         return False
-    words = shlex.split(str(args.get("command", args.get("script", ""))))
+    command = bare_command(args)
+    if DYNAMIC_RE.search(command) or OVERRIDE_RE.search(command):
+        return False
+    words = shlex.split(command)
     if len(words) != 3 or words[1] != "rebase" or words[2].startswith("-"):
         return False
-    cwd = Path(event["cwd"]) / str(args.get("cwd", args.get("workdir", ".")))
+    cwd = checkout(event, args)
     branch = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
                             cwd=cwd, capture_output=True, timeout=2, check=True).stdout.strip()
     refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)", "refs/remotes"],
@@ -399,11 +456,7 @@ def handle(event: dict, mode: str) -> dict:
     if unpublished_rebase(event, name, args):
         return {}
     if not simple_call(name, args):
-        return {"permissionDecision": "deny", "permissionDecisionReason":
-                "Zethus: split this into one literal git/gh invocation per approval. "
-                "Wrappers, shell expansion and compound outbound commands cannot be approved. "
-                "Force pushes require git push --force-with-lease=refs/heads/BRANCH:OLD_SHA "
-                "REMOTE HEAD:refs/heads/BRANCH so a changed remote tip is refused by git."}
+        return deny(SHAPES)
     path = state_path(event)
     record = {}
     try:
@@ -442,6 +495,15 @@ def handle(event: dict, mode: str) -> dict:
     return chat_only(event)
 
 
+SHAPES = ("Zethus: one approval covers one literal git/gh invocation in one checkout. Accepted forms: "
+          "the bare command (git push ..., gh pr create ...) run in the checkout; git -C <repo> "
+          "<subcommand> ...; or one leading Set-Location <repo>; (also Set-Location -Path <repo>;, "
+          "cd <repo>; or cd <repo> &&) before a single git or gh command. <repo> is a literal path, "
+          "absolute or relative to the session folder. Pipes, $, backticks, redirection, "
+          "--git-dir/--work-tree, a second checkout prefix and more than one command cannot be "
+          "approved: split them. Force pushes require git push "
+          "--force-with-lease=refs/heads/BRANCH:OLD_SHA REMOTE HEAD:refs/heads/BRANCH (with one "
+          "of the prefixes above if needed) so a changed remote tip is refused by git.")
 EVIDENCE = ("Include branch, remote, commits and gates for a push; title, base and no merge for a "
             "PR; remote commits replaced for a force push; published branches rewritten for a "
             "rebase. Embed ZETHUS_APPROVAL: followed by the exact toolName/toolArgs JSON in the "

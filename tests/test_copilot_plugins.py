@@ -225,6 +225,14 @@ class SessionStartHook(unittest.TestCase):
         self.assertIn(f"python {ZETHUS.as_posix()}/install.py --user --migrate-to-plugin", text)
         self.assertNotIn("Never work on a stale base", text)
 
+    def test_a_workspace_folder_that_is_not_a_checkout_still_gets_the_agreement(self):
+        """An IntelliJ workspace session's cwd holds several repositories and is not one itself."""
+        for name in ("alpha", "beta"):
+            subprocess.run(["git", "init", "-q", str(self.project(name))], check=True)
+        text = self.context(self.project())
+        self.assertIn("Never work on a stale base", text)
+        self.assertIn("## Who you are working for", text)
+
     def test_bad_input_fails_open(self):
         self.assertEqual(self.fire("not json"), "")
         self.assertIn("Zethus kit root", json.loads(self.fire("[]"))["additionalContext"])
