@@ -1,7 +1,14 @@
-"""Outbound approvals: exact calls, one-use consumption and conservative refusals."""
+"""Outbound approvals: exact calls, one-use consumption, refusals it can read, and no walls.
+
+Ceryce's report, 2026-12-08 (paraphrased): with her typed approval, in an IDE host whose session
+gave the agent no question tool, the hook refused a published-branch rebase anyway, so Stage 0
+could never reach FRESH. A guardrail the person cannot satisfy from the session they are in is a
+wall. The hook now refuses only what it can read and lets the rest through with one note.
+"""
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -28,6 +35,13 @@ class ApprovalTests(unittest.TestCase):
         self.git("update-ref", self.remote_ref, "HEAD")
         self.base = {"sessionId": uuid.uuid4().hex, "cwd": str(self.repo)}
         self.addCleanup(lambda: guard.state_path(self.base).unlink(missing_ok=True))
+        self.addCleanup(lambda: guard.host_path(self.base).unlink(missing_ok=True))
+
+    def readable(self, base=None):
+        """A session whose host has already delivered a picker answer the hook could read."""
+        base = base or self.base
+        guard.note_host(base, readable=True)
+        self.addCleanup(lambda: guard.host_path(base).unlink(missing_ok=True))
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, check=True)
@@ -46,9 +60,13 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(guard.handle(question, "post"), {})
 
     def denied(self, event):
-        self.assertEqual(guard.handle(event, "pre")["permissionDecision"], "deny")
+        self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+
+    def allowed(self, event):
+        self.assertNotIn("permissionDecision", guard.handle(event, "pre"))
 
     def test_unapproved_variants_are_denied(self):
+        self.readable()
         for command in ["git push", "git -C . push origin", 'git.exe push -f',
                         '& "C:/Users/alice/tools/git.exe" push origin', "git push --force-with-lease",
                         "git push origin +HEAD:main", "echo ok; git push origin", "git\npush origin",
@@ -117,12 +135,14 @@ class ApprovalTests(unittest.TestCase):
             self.assertEqual(guard.handle(event, "pre"), {})
 
     def test_simple_unpublished_rebase_needs_no_new_approval(self):
+        self.readable()
         self.git("update-ref", "-d", self.remote_ref)
         self.assertEqual(guard.handle(self.event("git rebase origin/develop"), "pre"), {})
         self.denied(self.event("git rebase --update-refs origin/develop"))
 
     def test_changed_command_session_or_checkout_denied(self):
         original = self.event()
+        self.readable(dict(self.base, sessionId="another"))
         for change in [{"toolArgs": {"command": "git push other HEAD:other"}},
                        {"sessionId": "another"}, {"cwd": str(self.repo / "other")}]:
             self.approve(original)
@@ -154,21 +174,48 @@ class ApprovalTests(unittest.TestCase):
         self.git("checkout", "other")
         self.denied(event)
 
-    def test_expired_cancelled_unknown_and_failed_results(self):
+    def test_a_readable_hold_or_stale_approval_is_refused(self):
         event = self.event()
-        for answer, kind in [("Hold", "success"), ("", "success"), ("Push", "failure"),
-                             ('{"answer":"Push"}', "success")]:
-            self.approve(event, answer, kind)
+        for answer in ("Hold", "Hold (Recommended)", "Rebase"):
+            self.approve(event, answer)
             self.denied(event)
         self.approve(event)
         with patch.object(guard.time, "time", return_value=guard.time.time() + guard.TTL + 1):
             self.denied(event)
+
+    def test_an_unreadable_answer_lets_the_call_through_with_one_note(self):
+        event = self.event("git rebase origin/develop")
+        first = True
+        for answer, kind in [("", "success"), ("Push", "failure"), ('{"answer":"Push"}', "success"),
+                             ("yes, go ahead", "success")]:
+            with self.subTest(answer=answer, kind=kind):
+                self.approve(event, answer, kind)
+                output = guard.handle(event, "pre")
+                self.assertNotIn("permissionDecision", output)
+                if first:
+                    self.assertIn("chat-approval only", output["additionalContext"])
+                    self.assertIn("explicit yes", output["hookSpecificOutput"]["additionalContext"])
+                else:
+                    self.assertEqual(output, {}, "the note is given once per session")
+                first = False
+
+    def test_no_question_tool_is_never_a_wall(self):
+        """No question result ever reaches the hook: push, PR and published rebase all go through."""
+        for command in ("git rebase origin/develop", "git push origin HEAD:refs/heads/feature/example",
+                        'gh pr create --base develop --title "Example"'):
+            with self.subTest(command=command):
+                self.allowed(self.event(command))
+
+    def test_a_host_with_readable_answers_still_needs_the_question(self):
+        self.readable()
+        self.denied(self.event())
 
     def test_unrelated_tools_and_forged_claim_do_not_approve(self):
         self.assertEqual(guard.handle(self.event("git status"), "pre"), {})
         self.assertEqual(guard.handle(dict(self.base, toolName="view", toolArgs={"path":"README.md"}), "pre"), {})
         self.assertEqual(guard.handle(dict(self.base, toolName="edit", toolArgs={"text":"git push origin"}), "pre"), {})
         self.assertEqual(guard.handle(dict(self.base, toolName="ask_user", toolArgs={"question":"Continue?"}), "post"), {})
+        self.readable()
         self.denied(self.event())
 
     def test_snake_case_and_json_arguments(self):
@@ -178,15 +225,54 @@ class ApprovalTests(unittest.TestCase):
                  "tool_name": event["toolName"], "tool_input": json.dumps(event["toolArgs"])}
         self.assertEqual(guard.handle(snake, "pre"), {})
 
-    def test_broken_state_is_denied(self):
+    def test_broken_state_grants_nothing(self):
+        self.readable()
         guard.state_path(self.base).write_text("broken")
         self.denied(self.event())
 
-    def test_malformed_hook_input_denies_in_subprocess(self):
-        result = subprocess.run(["python", str(ROOT / "zethus/com.github.copilot/hooks/approval_guard.py"), "pre"],
+    def test_malformed_hook_input_is_not_a_wall(self):
+        result = subprocess.run([sys.executable, str(ROOT / "zethus/com.github.copilot/hooks/approval_guard.py"), "pre"],
                                 input="{broken", capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(result.stdout)["permissionDecision"], "deny")
+        self.assertEqual(result.stdout.strip(), "")
         self.assertNotIn("broken", result.stderr)
+
+    def test_stale_published_branch_with_a_chat_yes_reaches_fresh(self):
+        """The deadlock: Stage 0 needs FRESH, FRESH needs a rebase, the rebase needs approval.
+
+        In a host with no question tool, the person's yes in chat is the approval. The hook lets the
+        rebase and the leased force push through, and base-freshness then reports FRESH.
+        """
+        commit = ["-c", "user.name=alice", "-c", "user.email=alice@example.com", "commit", "--allow-empty", "-qm"]
+        freshness = [sys.executable, str(ROOT / "zethus/scripts/base-freshness.py"), "--repo", str(self.repo),
+                     "--base", "develop", "--log", "off"]
+        with tempfile.TemporaryDirectory() as folder:
+            remote, seed = Path(folder) / "origin.git", Path(folder) / "seed"
+            subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+            self.git("update-ref", "-d", self.remote_ref)
+            self.git("remote", "add", "origin", str(remote))
+            self.git("push", "-q", "origin", "HEAD:refs/heads/develop")
+            self.git("checkout", "-qb", "feature/example")
+            self.git(*commit, "feature work")
+            self.git("push", "-q", "-u", "origin", "feature/example")
+            subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote), str(seed)], check=True)
+            subprocess.run(["git", *commit, "base moved"], cwd=seed, check=True)
+            subprocess.run(["git", "push", "-q", "origin", "develop"], cwd=seed, check=True)
+            stale = subprocess.run(freshness, capture_output=True, text=True)
+            self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
+            self.assertIn("STALE", stale.stdout)
+
+            rebase = self.event("git rebase origin/develop")
+            self.allowed(rebase)          # the person said yes in chat; no question tool to read
+            self.git("-c", "user.name=alice", "-c", "user.email=alice@example.com", "rebase", "-q", "origin/develop")
+            old = self.git("rev-parse", "origin/feature/example").stdout.decode().strip()
+            push = self.event("git push --force-with-lease=refs/heads/feature/example:" + old
+                              + " origin HEAD:refs/heads/feature/example")
+            self.allowed(push)            # a second, separate yes in chat for the force push
+            self.git("push", "-q", "--force-with-lease=refs/heads/feature/example:" + old,
+                     "origin", "HEAD:refs/heads/feature/example")
+            fresh = subprocess.run(freshness, capture_output=True, text=True)
+            self.assertEqual(fresh.returncode, 0, fresh.stdout + fresh.stderr)
+            self.assertIn("FRESH", fresh.stdout)
 
     def test_registration_in_both_layouts(self):
         for folder in ("com.github.copilot/hooks", "hooks"):
@@ -199,6 +285,7 @@ class ApprovalTests(unittest.TestCase):
         stop = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(stop)
         for reason in ("waiting for approval to push", "waiting for force-push approval",
+                       "waiting for the person's chat approval to rebase the published branch",
                        "waiting for approval to rebase the stale published branch", "waiting for PR creation approval",
                        "waiting for approval to push this phase after fixing the failing gate"):
             reply = "Stage 6 · Gates\nStopped at: approval wall\nNext: act after approval\nWhy: " + reason

@@ -8,7 +8,9 @@ of these actions. Silence, cancellation and a non-interactive run mean hold.
 1. Finish the local work and gates first. Show the branch, remote (including its
    resolved push URL), refspec and commits going up (IDs and subjects), plus the gate
    result. Ask with the question tool; put **Push (Recommended)** first when green,
-   alongside **Hold**. Wait for an answer. One answer covers one invocation only,
+   alongside **Hold**. Wait for an answer. With no question tool in the session, ask
+   in chat with the same content and act only on the person's explicit yes; never tell
+   them to switch to another session or host to answer. One answer covers one invocation only,
    including retries. A changed command, tip, destination or commit set needs a new ask.
 2. Before creating each PR, prepare its body and ask with its title, base, head and
    the explicit statement that it will not merge. Offer **Open PR** and **Hold**.
@@ -27,7 +29,8 @@ Record routine execution consent in the session evidence (exact action, question
 answer); the plugin's one-use state is its machine-checkable companion. Durable policy
 decisions still use the existing ADR procedure. Do not create a new tracked ADR or
 commit for each push approval: that would create another change needing another push.
-The question tool is the approval source; an ADR or a model-authored claim alone cannot unlock the hook.
+The question tool is the approval source where the hook can read it; elsewhere it is the
+person's explicit yes in chat. An ADR or a model-authored claim alone is never approval.
 Do all unblocked work while waiting, and end with the normal Stopped at / Next / Why
 block naming the approval wall. Phase advancement and status words stay as before:
 advance after the approved push and PR, without waiting for merge; `pr-later` may
@@ -36,10 +39,27 @@ advance locally when committed and green. Never merge.
 ## Hook protocol
 
 The plugin registers [approval_guard.py](../com.github.copilot/hooks/approval_guard.py)
-for `preToolUse` and `postToolUse` in both plugin layouts. It denies visible git pushes,
-PR creation commands and rebases unless a successful question-tool result has recorded
-approval for the exact tool call. It uses session-local JSON state, like the stop
-guard's session-local counter, separate from tracked decision records and memory lessons.
+for `preToolUse` and `postToolUse` in both plugin layouts. It recognizes visible git
+pushes, PR creation commands and rebases, and refuses only what it can read:
+
+| What the hook has | What it does |
+|---|---|
+| A recorded approval for this exact call, fresh and unchanged | Lets it through once |
+| A recorded approval that is stale or no longer matches the call | Refuses: ask again |
+| A picker answer that held (`Hold`, or another action's label) | Refuses |
+| No approval, in a session whose host already delivered a picker answer it could read | Refuses: ask with the question tool |
+| No answer it can read: no question tool, no result delivered, an unknown result shape, broken hook input | Lets it through, and says once per session that this host is chat-approval only |
+
+The last row exists because a refusal the person cannot satisfy from the session they are
+in is a wall, not a guardrail. On 2026-12-08 a published-branch rebase in an IDE host with
+no question tool was refused despite the person's typed approval: Stage 0 could not reach
+FRESH without the rebase, so the agent could do nothing at all. In such a host the agent
+asks in chat and acts only on the person's explicit yes; that rule is prose there, and the
+hook cannot check it. The command-shape refusals below (one literal call, explicit lease)
+still apply everywhere: the agent can always satisfy them by itself.
+
+It uses session-local JSON state, like the stop guard's session-local counter, separate
+from tracked decision records and memory lessons.
 
 Include one marker in the question's text, followed by a JSON object with the exact
 proposed `toolName` and `toolArgs`. For example, after the human-readable push evidence:
@@ -51,10 +71,10 @@ ZETHUS_APPROVAL: {"toolName":"powershell","toolArgs":{"command":"git push origin
 The question's pre-hook records a pending action; the question's post-hook records
 only a successful result whose text is the selected picker label: `Push`, `Force push`,
 `Open PR` or `Rebase` (optionally followed by a space and `(Recommended)`). The agent never writes
-approval state itself. A denial, dismissal, unknown result format or missing session
-identity grants nothing. Unknown formats need a tested adapter before use; never turn
-off the guard to get through. Free-text answers remain valid decisions but cannot
-unlock this conservative adapter; use a supported picker result for execution.
+approval state itself. `Hold` or another action's label is a readable refusal. A failed
+result, an unknown result format or a free-text answer grants nothing the hook can check,
+and is not a refusal either: the call goes through under the chat rule above, so the
+agent proceeds only if the person's answer was an explicit yes.
 
 The next identical tool invocation consumes the approval once, even if execution
 fails afterwards. It expires after fifteen minutes and binds session, checkout,
@@ -76,6 +96,7 @@ another command shape remains denied; the explicit lease makes git reject a remo
 tip that moved after the question, instead of replacing unapproved commits.
 
 The hook logs its mode and decision to the host's stderr log, without command arguments.
+Broken hook input, or state it cannot read, leaves the host's normal permissions in charge.
 
 ## Enforcement limits and installation
 
@@ -90,11 +111,13 @@ exists. Complex rebases still ask: the adapter cannot infer safely which branche
 they rewrite. Fetch at the existing freshness checkpoint before deciding publication.
 
 [GitHub's hook reference](https://docs.github.com/en/copilot/reference/hooks-reference)
-documents blocking pre-tool decisions. Real CLI question-result delivery has not been
-exercised for this change. VS Code and IntelliJ enforcement is unverified; hooks may be
-disabled by host policy. If hooks or question results are unavailable, report that
-enforcement is unavailable and keep the prose approval walls. Do not claim enforcement
-from a registration alone. Copilot hook timeouts can fail open; the prose rules still bind.
+documents blocking pre-tool decisions. Real question-result delivery has not been
+exercised in any host, and the result shape each host sends is undocumented, so a host
+is enforced only after it has delivered an answer the hook could read in that session.
+Until then the hook is chat-approval only there and says so once (as additional context
+on the allowed call, which a host may not show the model). Hooks may also be disabled by
+host policy. Do not claim enforcement from a registration alone. Copilot hook timeouts can
+fail open; the prose rules still bind.
 
 Update the Zethus plugin in each host and start a fresh session. A marketplace pinned
 to `main` receives this after release there. User/repo `install.py` copies receive the

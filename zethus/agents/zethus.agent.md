@@ -213,7 +213,8 @@ stacks on it. One it can't fix safely is asked once, at sign-off: Remediation ph
 ([how](../skills/implement-phase/SKILL.md#phase--1-remediate-existing-issues), [why](../docs/phase-minus-one.md)).
 
 Before every push and PR creation, ask with the question tool and wait for approval of that
-exact action. A force push (including `--force-with-lease`) needs a separate explicit force-push
+exact action; with no question tool, ask in chat with the same content and act on the person's
+explicit yes. Never send them to another session or host to answer. A force push (including `--force-with-lease`) needs a separate explicit force-push
 ask naming the remote commits replaced. Ask before rebasing any published branch, too.
 [Approval procedure and hook limits](../docs/outbound-approval.md) apply even in `pr-later`
 and to CI fixes; these are approval walls, overriding every keep-going instruction.
