@@ -120,10 +120,38 @@ tool name, all arguments, HEAD, local refs, repo config, working diff and status
 PR body-file contents are bound too. Any mismatch consumes it and denies the call.
 No approval survives into a different session or checkout. Keep the proposed call
 unchanged, including optional tool arguments; do not batch approved actions in a shell.
-Only one literal `git`/`gh` shell invocation can be approved. Visible wrappers,
-compound commands and shell expansion are denied even when asked about: split them.
-Set the tool's working directory directly rather than using git directory overrides.
-An approved force push must use this one-branch form (with the real ref and tip):
+Only one literal `git`/`gh` shell invocation in one checkout can be approved. Visible
+wrappers, compound commands and shell expansion are denied even when asked about: split them.
+
+### Which checkout a call names
+
+The session folder is not always a checkout. An IntelliJ workspace session's cwd is the
+workspace root, which holds several repositories and is not one itself, and some shell tools
+take no working-directory argument, so the agent cannot move the call into the repo from
+outside the command. The command names its checkout instead, in one of these forms:
+
+| Form | Example |
+|---|---|
+| The bare command, where the tool's cwd (or its `cwd`/`workdir` argument) is the checkout | `git push origin HEAD:refs/heads/feature/example` |
+| One `-C` with a literal path | `git -C alpha push origin HEAD:refs/heads/feature/example` |
+| One leading `Set-Location <repo>;` (also `Set-Location -Path` / `-LiteralPath`) | `Set-Location alpha; git push origin HEAD:refs/heads/feature/example` |
+| One leading `cd <repo>;` or `cd <repo> &&` | `cd alpha && gh pr create --base develop --title Example --body-file body.md` |
+
+The path is literal (bare, or in single or double quotes, with no `$` or backtick), absolute
+or relative to the session folder. The hook resolves it and runs every one of its own git
+reads there, so the approval binds that checkout's HEAD, refs, config, diff and status, and a
+PR body file is read relative to it. Another repository in the same workspace is not bound,
+and an approval for one checkout never covers a call naming another. The prefix is the only
+extra the command may carry: after it comes exactly one literal `git` or `gh` invocation.
+A second checkout prefix, `--git-dir`/`--work-tree`, a pipe, `$`, a backtick, redirection, a
+newline or a second command is still denied, and the refusal lists the accepted forms above.
+
+On 2026-12-08 the hook refused both `git -C <repo> push` and `Set-Location <repo>; git push`
+after the person had approved, and told the agent to set the tool's cwd, which that host's
+shell tool cannot do. The approval was unusable: a wall, which this hook never means to be.
+
+An approved force push must use this one-branch form (with the real ref and tip), after one
+of the checkout prefixes above if the call needs one:
 
 ```text
 git push --force-with-lease=refs/heads/feature/example:OLD_SHA origin HEAD:refs/heads/feature/example
@@ -152,6 +180,13 @@ they rewrite. Fetch at the existing freshness checkpoint before deciding publica
 documents blocking pre-tool decisions. Real question-result delivery has not been
 exercised in any host, and the result shape each host sends is undocumented, so a host
 is enforced only after it has delivered an answer the hook could read in that session.
+A question whose proposed call the hook cannot parse into one checkout and one invocation,
+or whose checkout it cannot read, records nothing: the answer is never looked at, and the
+session is then reported chat-approval only. Before the checkout forms above, that is what
+a Copilot CLI `ask_user` answer about a `git -C` or `Set-Location` push hit, so the report
+that the hook did not recognise it says nothing about `ask_user`'s result shape. That shape
+(what its `textResultForLlm` holds) is still unconfirmed: no captured payload, test or GitHub
+document shows it, and the approval log will record it the first time one arrives.
 Until then the hook is chat-approval only there and says so once (as additional context
 on the allowed call, which a host may not show the model). Hooks may also be disabled by
 host policy. Do not claim enforcement from a registration alone. Copilot hook timeouts can

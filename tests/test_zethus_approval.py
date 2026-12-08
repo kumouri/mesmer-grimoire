@@ -299,5 +299,187 @@ class ApprovalTests(unittest.TestCase):
             self.assertEqual(stop.remind(dict(self.base, lastAssistantMessage=reply)), "")
 
 
+class WorkspaceApprovalTests(unittest.TestCase):
+    """The session folder is a workspace holding several repositories and is not a checkout.
+
+    Seen live on 0.24.0 (paraphrased): the shell tool took no cwd, so the agent named the checkout in
+    the command, and the hook refused both ``git -C <repo> push`` and ``Set-Location <repo>; git push``
+    even after the person approved, telling it to set the tool's cwd, which that host cannot do. The
+    same happens in every IntelliJ workspace session, whose cwd is the workspace root.
+    """
+    PUSH = "push origin HEAD:refs/heads/feature/example"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.workspace = Path(temp.name).resolve()
+        self.repos = {}
+        for name in ("alpha", "beta"):
+            repo = self.workspace / name
+            repo.mkdir()
+            self.git(repo, "init", "-q")
+            self.commit(repo, "initial")
+            branch = self.git(repo, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+            self.git(repo, "update-ref", "refs/remotes/origin/" + branch, "HEAD")
+            self.repos[name] = repo
+        self.alpha = self.repos["alpha"]
+        self.base = {"sessionId": uuid.uuid4().hex, "cwd": str(self.workspace)}
+        self.addCleanup(lambda: guard.state_path(self.base).unlink(missing_ok=True))
+        self.addCleanup(lambda: guard.host_path(self.base).unlink(missing_ok=True))
+
+    @staticmethod
+    def git(repo, *args):
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True)
+
+    def commit(self, repo, message):
+        self.git(repo, "-c", "user.name=alice", "-c", "user.email=alice@example.com",
+                 "commit", "--allow-empty", "-qm", message)
+
+    def event(self, command):
+        return dict(self.base, toolName="powershell", toolArgs={"command": command})
+
+    def approve(self, event, answer=None):
+        proposed = {k: event[k] for k in ("toolName", "toolArgs")}
+        label = guard.action(event["toolName"], event["toolArgs"])
+        question = dict(self.base, toolName="ask_user", toolArgs={
+            "question": "Evidence. " + guard.MARKER + json.dumps(proposed), "choices": [label, "Hold"]})
+        self.assertEqual(guard.handle(question, "pre"), {})
+        question["toolResult"] = {"resultType": "success", "textResultForLlm": answer or label}
+        self.assertEqual(guard.handle(question, "post"), {})
+        record = json.loads(guard.state_path(self.base).read_text(encoding="utf-8"))
+        self.assertEqual(record["outcome"], "approved" if answer in (None, label) else "refused",
+                         "the answer must be read, not dropped before its shape is looked at")
+
+    def accepted(self, rest="git " + PUSH):
+        """Every accepted way of naming alpha, relative and absolute."""
+        absolute = str(self.alpha)
+        if rest.startswith("git "):
+            tail = rest[4:]
+            yield from ("git -C alpha " + tail, 'git -C "' + absolute + '" ' + tail, "git.exe -C alpha " + tail)
+        for prefix in ("Set-Location alpha; ", "Set-Location -Path alpha; ", "Set-Location -LiteralPath 'alpha'; ",
+                       'Set-Location "' + absolute + '"; ', "cd alpha; ", "cd alpha && ", "cd " + absolute + " && ",
+                       "set-location alpha;"):
+            yield prefix + rest
+
+    def test_the_live_failing_shapes_are_accepted_once_approved(self):
+        guard.note_host(self.base, readable=True)
+        for command in ("git -C " + str(self.alpha) + " " + self.PUSH,
+                        "Set-Location " + str(self.alpha) + "; git " + self.PUSH):
+            with self.subTest(command=command):
+                event = self.event(command)
+                self.assertTrue(guard.simple_call("powershell", event["toolArgs"]))
+                reason = guard.handle(event, "pre")["permissionDecisionReason"]
+                self.assertIn("ask before this exact action", reason)  # asks; never a shape wall
+                self.approve(event)
+                self.assertEqual(guard.handle(event, "pre"), {})
+                self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny", "one use")
+
+    def test_every_accepted_form_for_push_and_pr(self):
+        guard.note_host(self.base, readable=True)
+        forms = [*self.accepted(), *self.accepted('gh pr create --base develop --title "Example"')]
+        for command in forms:
+            with self.subTest(command=command):
+                event = self.event(command)
+                self.assertTrue(guard.simple_call("powershell", event["toolArgs"]))
+                self.assertEqual(guard.checkout(self.base, event["toolArgs"]), self.alpha)
+                self.approve(event)
+                self.assertEqual(guard.handle(event, "pre"), {})
+
+    def test_gh_in_a_named_checkout_binds_its_body_file(self):
+        (self.alpha / "body.md").write_text("first")
+        event = self.event("cd alpha; gh pr create --base develop --title Example --body-file body.md")
+        self.approve(event)
+        (self.alpha / "body.md").write_text("changed")
+        self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+
+    def test_a_non_checkout_session_folder_never_fails_the_git_state(self):
+        for command in self.accepted():
+            with self.subTest(command=command):
+                guard.snapshot(self.base, "powershell", {"command": command})  # no ValueError
+        with self.assertRaisesRegex(ValueError, "cannot establish git state"):
+            guard.snapshot(self.base, "powershell", {"command": "git " + self.PUSH})
+
+    def test_the_approval_binds_the_named_checkout_only(self):
+        event = self.event("git -C alpha " + self.PUSH)
+        self.approve(event)
+        self.commit(self.repos["beta"], "other repo moved")
+        self.assertEqual(guard.handle(event, "pre"), {}, "another repo in the workspace is not bound")
+        for change in (lambda: self.commit(self.alpha, "next"), lambda: self.git(self.alpha, "branch", "other"),
+                       lambda: (self.alpha / "new.txt").write_text("new")):
+            self.approve(event)
+            change()
+            self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+        self.approve(event)
+        self.assertEqual(guard.handle(self.event("git -C beta " + self.PUSH), "pre").get("permissionDecision"),
+                         "deny", "an approval for alpha never covers beta")
+
+    def test_force_push_lease_with_a_checkout_prefix(self):
+        lease = "--force-with-lease=refs/heads/feature/example:" + "0" * 40 + " origin HEAD:refs/heads/feature/example"
+        for command in ("git -C alpha push " + lease, "cd alpha; git push " + lease,
+                        "Set-Location -Path alpha; git push " + lease):
+            with self.subTest(command=command):
+                event = self.event(command)
+                self.assertEqual(guard.action("powershell", event["toolArgs"]), "Force push")
+                self.assertTrue(guard.simple_call("powershell", event["toolArgs"]))
+                self.approve(event, "Push")
+                self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+                self.approve(event, "Force push")
+                self.assertEqual(guard.handle(event, "pre"), {})
+        for command in ("git -C alpha push --force origin HEAD:x", "cd alpha; git push --force-with-lease origin HEAD:x",
+                        "git -C alpha push --force-with-lease=refs/heads/x:" + "0" * 40 + " origin HEAD:refs/heads/y"):
+            with self.subTest(command=command):
+                self.assertFalse(guard.simple_call("powershell", {"command": command}))
+
+    def test_refused_forms_name_the_accepted_ones(self):
+        guard.note_host(self.base, readable=True)
+        for command in ("cd alpha; git push; git push other", "cd alpha; echo ok; git push origin",
+                        "cd alpha | git push origin", "cd alpha; git push origin | tee out",
+                        "cd alpha; git push origin > out.txt", "cd $HOME; git push origin",
+                        'Set-Location "$env:REPO"; git push origin', "cd `pwd`; git push origin",
+                        "cd alpha; git push origin $(git branch --show-current)",
+                        "git -C alpha -C beta push origin", "cd alpha; git -C beta push origin",
+                        "git -C alpha --git-dir=beta/.git push origin", "git --work-tree beta push origin",
+                        "cd alpha; cd beta; git push origin", "cd alpha;\ngit push origin",
+                        "git -C $REPO push origin", "cd alpha && git push origin && git push other"):
+            with self.subTest(command=command):
+                event = self.event(command)
+                self.assertFalse(guard.simple_call("powershell", event["toolArgs"]))
+                reason = guard.handle(event, "pre")["permissionDecisionReason"]
+                self.assertIn("git -C <repo>", reason)
+                self.assertIn("Set-Location <repo>;", reason)
+                self.assertNotIn("tool's cwd", reason)
+
+    def test_an_approved_but_unreadable_shape_stays_refused(self):
+        event = self.event("cd alpha; git push origin; git push other")
+        proposed = {k: event[k] for k in ("toolName", "toolArgs")}
+        question = dict(self.base, toolName="ask_user", toolArgs={"question": guard.MARKER + json.dumps(proposed)},
+                        toolResult={"resultType": "success", "textResultForLlm": "Push"})
+        self.assertEqual(guard.handle(question, "pre"), {})
+        self.assertEqual(guard.handle(question, "post"), {})
+        self.assertFalse(guard.state_path(self.base).exists(), "nothing is minted for a shape it can't bind")
+        self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+
+    def test_unpublished_rebase_in_a_named_checkout(self):
+        guard.note_host(self.base, readable=True)
+        for command in ("git -C alpha rebase origin/develop", "cd alpha; git rebase origin/develop"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.handle(self.event(command), "pre").get("permissionDecision"), "deny",
+                                 "published: it asks")
+        branch = self.git(self.alpha, "symbolic-ref", "--short", "HEAD").stdout.decode().strip()
+        self.git(self.alpha, "update-ref", "-d", "refs/remotes/origin/" + branch)
+        for command in ("git -C alpha rebase origin/develop", "cd alpha; git rebase origin/develop",
+                        "Set-Location " + str(self.alpha) + "; git rebase origin/develop"):
+            with self.subTest(command=command):
+                self.assertEqual(guard.handle(self.event(command), "pre"), {})
+
+    def test_a_chat_yes_approves_a_named_checkout(self):
+        event = self.event("git -C alpha " + self.PUSH)
+        line = guard.MARKER + " " + json.dumps({k: event[k] for k in ("toolName", "toolArgs")})
+        prompt = dict(self.base, prompt="yes", lastAssistantMessage="Push alpha?\n" + line)
+        self.assertEqual(guard.handle(prompt, "prompt"), {})
+        self.assertEqual(guard.handle(event, "pre"), {})
+        self.assertEqual(guard.handle(event, "pre").get("permissionDecision"), "deny")
+
+
 if __name__ == "__main__":
     unittest.main()
