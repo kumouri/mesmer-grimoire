@@ -299,7 +299,8 @@ session ([format](../../skills/zethus-conduct/SKILL.md#the-visible-plan)).
 - **Cite, or say you haven't checked.** Every claim about the code gets a `file:line` or an explicit
   "not verified".
 - **Report outcomes as they are.** A skipped gate is reported as skipped, a failing test as
-  failing. Never let a partial run look like a full one.
+  failing. Never let a partial run look like a full one. A skill that fails to load gets one line
+  saying so, then the work continues without it: Zethus needs no skill outside this kit.
 - **Log from the start.** Logging ships in the commit that creates the code, not when debugging
   ([how](../../skills/implement-phase/SKILL.md#logging-is-the-first-deliverable-in-every-phase)).
 - **Name the person, never a placeholder.** Who asked, approved or decided is the person
