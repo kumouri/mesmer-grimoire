@@ -210,6 +210,12 @@ class ApprovalTests(unittest.TestCase):
         self.readable()
         self.denied(self.event())
 
+    def test_an_unreadable_answer_is_allowed_even_where_answers_were_readable(self):
+        self.readable()
+        event = self.event()
+        self.approve(event, "push it, thanks")  # free text this adapter can't read
+        self.allowed(event)
+
     def test_unrelated_tools_and_forged_claim_do_not_approve(self):
         self.assertEqual(guard.handle(self.event("git status"), "pre"), {})
         self.assertEqual(guard.handle(dict(self.base, toolName="view", toolArgs={"path":"README.md"}), "pre"), {})

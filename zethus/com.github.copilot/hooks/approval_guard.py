@@ -270,6 +270,8 @@ def handle(event: dict, mode: str) -> dict:
     if record.get("outcome") == "refused":
         return deny("Zethus: the person's answer held this action. Don't run it unless they "
                     "approve it in a new question.")
+    if record.get("outcome") == "unrecognised":
+        return chat_only(event)  # an answer arrived that it can't read: never a wall
     if host_state(event).get("readable"):
         return deny("Zethus: ask with the question tool before this exact action; this session's "
                     "question answers reach the hook. " + EVIDENCE)
