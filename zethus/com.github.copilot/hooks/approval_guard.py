@@ -14,25 +14,77 @@ result delivered, broken hook input) a refusal would be a wall the person cannot
 open from where they are. It then lets the call through, says once that this host
 is chat-approval only, and the agent's prose rule applies: ask in chat, proceed only
 on the person's explicit yes.
+
+Answers it can read: a picker label as plain text (``Push``, ``Hold``, optionally with
+`` (Recommended)``); VS Code's ``vscode_askQuestions`` JSON (``{"answers": {header:
+{"selected": [...], "freeText": ..., "skipped": ...}}}``, read from VS Code's own source);
+and a chat reply. For a chat reply, the agent's last message carries exactly one
+``ZETHUS_APPROVAL:`` line and the person's next prompt (``userPromptSubmitted``) answers
+it: a plain yes mints the same bound, one-use approval, a hold refuses, and anything
+else is unreadable. That needs the host to give the hook the agent's last message (a
+transcript path or a last-message field); without one, nothing is minted.
+
+Every event is logged first, one JSON line, flushed per line, to
+``~/.copilot/zethus/logs/approval-guard.log`` (``$ZETHUS_APPROVAL_GUARD_LOG`` moves it,
+``off`` stops it): mode, hook event name, top-level keys, tool name, argument and result
+keys with clipped, redacted values, then the decision. It exists to capture what each
+host really sends, so stricter checks are built on real payloads rather than guesses.
+
+Off switch: ``ZETHUS_APPROVAL_GUARD=off`` in the host's environment, or an empty file at
+``~/.copilot/zethus/approval-guard.off``. Either makes every call go through (still
+logged) until it is removed.
+
+Modes (the one argument): ``pre`` (preToolUse), ``post`` (postToolUse), ``prompt``
+(userPromptSubmitted).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
-QUESTIONS = {"ask_user", "AskUserQuestion", "vscode/askQuestions", "request_user_input"}
+# The question tools as hook payloads and agent tool lists name them: ``ask_user`` (Copilot CLI),
+# ``vscode_askQuestions`` (VS Code's tool id; ``vscode/askQuestions`` is its tools-list reference,
+# both from microsoft/vscode askQuestionsTool.ts), ``ask_questions`` (the Copilot language server
+# that IntelliJ runs maps it to ``ask_user``), ``AskUserQuestion`` (Claude Code) and
+# ``request_user_input`` (Codex). The agent's ``tools:`` list names every one of them.
+QUESTIONS = {"ask_user", "AskUserQuestion", "vscode/askQuestions", "vscode_askQuestions",
+             "ask_questions", "request_user_input"}
 SHELLS = {"bash", "powershell", "Bash", "run_in_terminal", "terminal",
           "execute", "exec_command", "shell", "run_shell_command"}
 MARKER = "ZETHUS_APPROVAL:"
 TTL = 900
 LABELS = ("Push", "Force push", "Open PR", "Rebase", "Hold")
+LOG_ENV = "ZETHUS_APPROVAL_GUARD_LOG"
+OFF_ENV = "ZETHUS_APPROVAL_GUARD"
+CLIP = 300           # characters kept of each logged value
+MAX_REPLY = 280      # a longer prompt is a new instruction, not an answer to the proposal
+# A chat reply approves when it is short and plainly says yes or names the action.
+AFFIRM_RE = re.compile(r"\b(?:yes|yep|yeah|yup|y|approved?|go ahead|go for it|do it|proceed"
+                       r"|ok(?:ay)?|sure|confirm(?:ed)?|lgtm|ship it)\b")
+ACTION_RE = {"Push": r"\bpush\b", "Force push": r"\bforce\b", "Rebase": r"\brebase\b",
+             "Open PR": r"\b(?:open|pr|pull request)\b"}
+HOLD_RE = re.compile(r"\b(?:no|nope|hold|stop|cancel|abort|never|dont|do not|don't)\b"
+                     r"|\bnot available to respond\b")
+HESITATE_RE = re.compile(r"n't\b|\b(?:not|wait|later|instead|but|first|unless|until|before"
+                         r"|after|if|revise|change|hmm|maybe)\b")
+# Values under these keys are never logged, whatever they hold.
+SECRET_KEY_RE = re.compile(r"token|secret|password|passwd|credential|authorization|api_?key|cookie", re.I)
+SECRET_RES = (
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1***@"),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}"
+                r"|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_.-]{10,})"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 ***"),
+    (re.compile(r"(?i)\b(token|password|passwd|secret|api[_-]?key|authorization)(\s*[=:]\s*)\S+"), r"\1\2***"),
+)
 CHAT_ONLY = ("Zethus: this host is chat-approval only (no question-tool answer the approval hook "
              "can read), so the hook let this through. Ask in chat first, showing the same evidence "
              "the question would, and proceed only on the person's explicit yes.")
@@ -121,14 +173,118 @@ def note_host(event: dict, **seen) -> None:
         host_path(event).write_text(json.dumps(host), encoding="utf-8")
 
 
+def bare(text: str) -> str:
+    text = str(text).strip()
+    return text[:-len(" (Recommended)")] if text.endswith(" (Recommended)") else text
+
+
 def outcome(success: bool, answer: str, label: str) -> str:
-    """``approved``, ``refused`` (another picker label, such as Hold) or ``unrecognised``."""
-    text = answer.strip()
-    if text.endswith(" (Recommended)"):
-        text = text[:-len(" (Recommended)")]
-    if not success or text not in LABELS:
+    """``approved``, ``refused`` (another picker label, Hold, a dismissal) or ``unrecognised``.
+
+    Plain text must be a picker label. VS Code's ``vscode_askQuestions`` answers JSON with one
+    entry per question: ``skipped`` is a dismissal, ``selected`` the pick, ``freeText`` a typed
+    answer, read like a chat reply. Autopilot runs answer that the user is not available to
+    respond, which holds.
+    """
+    if not success:
         return "unrecognised"
-    return "approved" if text == label else "refused"
+    text = bare(answer)
+    if text in LABELS:
+        return "approved" if text == label else "refused"
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "unrecognised"
+    answers = data.get("answers") if isinstance(data, dict) else None
+    if not isinstance(answers, dict) or len(answers) != 1:
+        return "unrecognised"
+    entry = next(iter(answers.values()))
+    if not isinstance(entry, dict):
+        return "unrecognised"
+    if entry.get("skipped") is True:
+        return "refused"
+    selected, free = entry.get("selected") or [], entry.get("freeText")
+    if isinstance(selected, list) and len(selected) == 1 and not free:
+        pick = bare(selected[0])
+        return "approved" if pick == label else "refused" if pick in LABELS else "unrecognised"
+    if not selected and isinstance(free, str) and free.strip():
+        return reply(free, label) or "unrecognised"
+    return "unrecognised"
+
+
+def reply(prompt: str, label: str) -> str:
+    """A typed answer to one proposal: ``approved``, ``refused``, ``unrecognised``, or ``""`` for a
+    question back (no answer yet)."""
+    text = " ".join(str(prompt).lower().replace("\u2019", "'").split())
+    if "?" in text:
+        return ""
+    if HOLD_RE.search(text):
+        return "refused"
+    if (text and len(text) <= MAX_REPLY and not HESITATE_RE.search(text)
+            and (AFFIRM_RE.search(text) or re.search(ACTION_RE[label], text))):
+        return "approved"
+    return "unrecognised"
+
+
+def question_answer(event: dict) -> tuple[bool, str]:
+    """``(success, answer text)`` from a question tool's post event, in either payload shape."""
+    result = event.get("toolResult", event.get("tool_result"))
+    if isinstance(result, dict):
+        success = result.get("resultType", result.get("result_type")) == "success"
+        return success, str(result.get("textResultForLlm", result.get("text_result_for_llm", "")))
+    response = event.get("tool_response")  # VS Code's local harness: a string or an object
+    if isinstance(response, str):
+        return True, response
+    if isinstance(response, dict):
+        return True, json.dumps(response)
+    return False, ""
+
+
+def last_message(event: dict) -> str | None:
+    """The agent's last message, the one the person is answering; ``None`` if unreadable."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from stop_guard import last_reply
+        return last_reply(event) or None
+    except Exception:
+        return None
+
+
+def proposals(text: str) -> list[tuple[str, dict]]:
+    """Every ``ZETHUS_APPROVAL:`` call in ``text`` that parses."""
+    found = []
+    for part in text.split(MARKER)[1:]:
+        try:
+            proposed, _ = json.JSONDecoder().raw_decode(part.lstrip())
+            found.append(fields(proposed))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return found
+
+
+def handle_prompt(event: dict) -> dict:
+    """The person's prompt, answering the one proposal in the agent's last message, if any."""
+    note_host(event, prompts=True)
+    message = last_message(event)
+    found = proposals(message) if message else []
+    if len(found) != 1:
+        return {}
+    name, args = found[0]
+    label = action(name, args)
+    if not label or not simple_call(name, args):
+        return {}
+    verdict = reply(str(event.get("prompt") or ""), label)
+    if not verdict:
+        return {}  # a question back: the agent answers it and asks again
+    now = time.time()
+    record = {"via": "chat", "label": label, "created": now, "outcome": verdict,
+              "approved": verdict == "approved"}
+    if verdict == "approved":
+        record["fingerprint"] = snapshot(event, name, args)
+    state_path(event).write_text(json.dumps(record), encoding="utf-8")
+    if verdict != "unrecognised":
+        note_host(event, readable=True)  # this host's chat answers reach the hook
+    return {}
 
 
 def chat_only(event: dict) -> dict:
@@ -205,6 +361,8 @@ def unpublished_rebase(event: dict, name: str, args: dict) -> bool:
 
 
 def handle(event: dict, mode: str) -> dict:
+    if mode == "prompt":
+        return handle_prompt(event)
     name, args = fields(event)
     if name in QUESTIONS:
         try:
@@ -220,13 +378,15 @@ def handle(event: dict, mode: str) -> dict:
                       "label": label, "created": time.time(), "approved": False}
             path.write_text(json.dumps(record), encoding="utf-8")
         else:
-            record = json.loads(path.read_text(encoding="utf-8"))
-            result = event.get("toolResult", event.get("tool_result", {}))
-            answer = result.get("textResultForLlm", result.get("text_result_for_llm", ""))
-            success = result.get("resultType", result.get("result_type")) == "success"
-            # Accept the picker label, optionally with its recommendation suffix.
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                # No pre event reached the hook: bind to the state as the answer arrives.
+                record = {"question": digest(args), "fingerprint": snapshot(event, proposed_name, proposed_args),
+                          "label": label, "created": time.time()}
+            success, answer = question_answer(event)
             # An unknown result format never grants permission; it is not a refusal either.
-            verdict = outcome(success, str(answer), label) if record["question"] == digest(args) \
+            verdict = outcome(success, answer, label) if record.get("question") == digest(args) \
                 else "unrecognised"
             record["approved"] = verdict == "approved"
             record["outcome"] = verdict
@@ -273,8 +433,12 @@ def handle(event: dict, mode: str) -> dict:
     if record.get("outcome") == "unrecognised":
         return chat_only(event)  # an answer arrived that it can't read: never a wall
     if host_state(event).get("readable"):
-        return deny("Zethus: ask with the question tool before this exact action; this session's "
-                    "question answers reach the hook. " + EVIDENCE)
+        line = MARKER + " " + json.dumps({"toolName": name, "toolArgs": args})
+        return deny("Zethus: ask before this exact action; this session's answers reach the hook. "
+                    "Ask with the question tool if this session has one; if not, ask in chat, "
+                    "ending your message with the marker line below, and the person's yes in their "
+                    "next message unlocks this one call. Never send them to another session. "
+                    + EVIDENCE + " Marker line: " + line)
     return chat_only(event)
 
 
@@ -288,15 +452,111 @@ def deny(reason: str) -> dict:
     return {"permissionDecision": "deny", "permissionDecisionReason": reason}
 
 
-def main() -> int:
-    mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
+def zethus_home() -> Path:
+    return Path.home() / ".copilot" / "zethus"
+
+
+def switched_off() -> str:
+    """Why the guard is off (``env`` or ``file``), or ``""`` when it is on."""
+    if os.environ.get(OFF_ENV, "").strip().lower() in ("off", "0", "false", "disabled"):
+        return "env"
+    return "file" if (zethus_home() / "approval-guard.off").exists() else ""
+
+
+def log_path() -> Path | None:
+    value = os.environ.get(LOG_ENV, "").strip()
+    if value.lower() == "off":
+        return None
+    return Path(value).expanduser() if value else zethus_home() / "logs" / "approval-guard.log"
+
+
+def redact(text: str) -> str:
+    for pattern, replacement in SECRET_RES:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def clip(value) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    text = redact(text)
+    return text if len(text) <= CLIP else text[:CLIP] + "…"
+
+
+def shape(value):
+    """Keys with clipped, redacted values; secret-named keys are dropped to their name."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return clip(value)
+    if isinstance(value, dict):
+        return {str(k): ("***" if SECRET_KEY_RE.search(str(k)) else clip(v)) for k, v in value.items()}
+    return clip(value)
+
+
+def write_log(row: dict) -> None:
+    """Append one line and flush it. Never raises: a log that can't be written costs nothing."""
+    path = log_path()
+    if path is None:
+        return
+    row = {"ts": datetime.now().isoformat(timespec="seconds"), **row}
     try:
-        event = json.load(sys.stdin)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n", buffering=1) as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def event_row(mode: str, event) -> dict:
+    if not isinstance(event, dict):
+        return {"mode": mode, "event": "not an object"}
+    row = {"mode": mode, "hook": event.get("hookEventName", event.get("hook_event_name", "")),
+           "keys": sorted(map(str, event)),
+           "session": str(event.get("sessionId", event.get("session_id", "")))[:12]}
+    for key in ("toolName", "tool_name"):
+        if key in event:
+            row["tool"] = clip(event[key])
+    for key in ("toolArgs", "tool_input"):
+        if key in event:
+            row["args"] = shape(event[key])
+    for key in ("toolResult", "tool_result", "tool_response"):
+        if key in event:
+            row["result"] = shape(event[key])
+    if "prompt" in event:
+        row["prompt"] = clip(event["prompt"])
+    return row
+
+
+def run(raw: str, mode: str) -> dict:
+    """Log the event first, then decide. Anything it cannot read leaves host permissions in charge."""
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        write_log({"mode": mode, "event": "unparseable", "decision": "default"})
+        log("unparseable input; cannot verify, default permissions apply")
+        return {}
+    write_log(event_row(mode, event))
+    off = switched_off()
+    if off:
+        write_log({"mode": mode, "decision": "off", "why": off})
+        log(f"switched off ({off}); default permissions apply")
+        return {}
+    try:
         output = handle(event, mode)
     except Exception as exc:
         # It cannot read this event, so it cannot verify anything: never a wall.
+        write_log({"mode": mode, "decision": "default", "error": type(exc).__name__})
         log(f"{type(exc).__name__}; cannot verify, default permissions apply")
-        output = {}
+        return {}
+    decision = output.get("permissionDecision") or ("note" if output.get("additionalContext") else "default")
+    write_log({"mode": mode, "decision": decision})
+    return output
+
+
+def main() -> int:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
+    output = run(sys.stdin.read(), mode)
     if output:
         print(json.dumps(output))
     log(f"{mode} {output.get('permissionDecision', 'default permissions')}")

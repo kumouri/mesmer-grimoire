@@ -35,14 +35,20 @@ reply.
 | Harness | Tool | How it was checked |
 |---|---|---|
 | GitHub Copilot CLI | `ask_user` | Verified: Copilot CLI's own built-in prompts, recorded in a local session log, tell it to use `ask_user` "if available" and otherwise present a numbered list |
-| VS Code (Copilot Chat) | `vscode/askQuestions` (`#vscode/askQuestions`) | Verified against the VS Code Copilot cheat sheet, which lists it as the built-in questions-carousel tool; not run in a live session |
+| VS Code (Copilot Chat) | `vscode/askQuestions` (`#vscode/askQuestions`); its tool id is `vscode_askQuestions` | Verified against the VS Code Copilot cheat sheet, which lists it as the built-in questions-carousel tool, and on 2026-12-08 against VS Code's source (`askQuestionsTool.ts`: the id, the reference names and the JSON answer shape); not run in a live session |
 | Claude Code | `AskUserQuestion` | Taken from the tool Ceryce's own Claude Code setup names for this; it was not in the tool list of the non-interactive session that wrote this, so not seen live |
 | Codex | `request_user_input` | The name is present in the installed Codex binary; whether a session exposes it (a planning-mode tool in some builds) is not verified |
-| JetBrains / IntelliJ Copilot | none known | **Not verified.** Falls back to the numbered list |
+| JetBrains / IntelliJ Copilot | `ask_questions` | Read on 2026-12-08 in the Copilot language server that IntelliJ runs (`@github/copilot-language-server` 1.578.0), whose custom-agent tool map sends `ask_questions` to the CLI's `ask_user`; GitHub's JetBrains changelog names an "ask question tool" without an id. Not run in a live session |
 | Cloud agent, any headless run | none | There is no one to ask; see the safety rule |
 
 The prompts name the tools as examples and say "the equivalent anywhere else", so a harness that
 renames its tool, or one in the table that was not verified, still gets a picker where one exists.
+
+A custom agent's `tools:` list is an allowlist: a tool it leaves out is not offered. Until
+2026-12-08 the Zethus agent listed only the GitHub aliases (`read`, `edit`, `execute`, …), none of
+which covers a question tool, so the agent had no picker in an IDE host while the default agent
+did. The list now names every tool in this table; a host ignores the names it doesn't know, and
+`tests/test_zethus_approval_paths.py` fails if one the approval hook reads is missing.
 
 ## Gates that guard something irreversible
 

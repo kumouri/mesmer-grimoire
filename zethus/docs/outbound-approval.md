@@ -61,6 +61,44 @@ still apply everywhere: the agent can always satisfy them by itself.
 It uses session-local JSON state, like the stop guard's session-local counter, separate
 from tracked decision records and memory lessons.
 
+An answer the hook can read is one of:
+
+- **A picker label as plain text:** `Push`, `Force push`, `Open PR`, `Rebase` or `Hold`,
+  optionally followed by a space and `(Recommended)`.
+- **VS Code's `vscode_askQuestions` JSON:** one entry under `answers`. A single `selected`
+  label is the pick, `skipped` is a dismissal (hold), and `freeText` is read like a chat reply.
+  An autopilot run answers that the user is not available, which holds. The shape is taken
+  from VS Code's source, not from a captured host payload.
+- **A chat reply,** where the session has no question tool. The agent ends its message with
+  the proposal and its one `ZETHUS_APPROVAL:` line (a refusal hands over the exact line). The
+  hook is registered for `userPromptSubmitted`, and the person's next prompt answers it. A
+  short, plain yes (or naming the action) mints the same bound, one-use approval, a hold
+  refuses, a question back answers nothing yet, and anything else is unreadable. The hook
+  needs the agent's last message for this (a transcript path or a last-message field in the
+  prompt event). GitHub documents neither for that event, so where neither arrives, nothing
+  is minted and the host stays chat-approval only.
+
+The agent's `tools:` list names every question tool the hook reads (`ask_user`,
+`vscode/askQuestions`, `vscode_askQuestions`, `ask_questions`, `AskUserQuestion`,
+`request_user_input`), plus the CLI's `read_powershell` and `read_bash` for background waits.
+The list is an allowlist, and before 2026-12-08 it left the question tool out, so no host
+offered it to this agent.
+
+### Event log and off switch
+
+Every event the hook receives is logged first, one JSON line flushed per line, to
+`~/.copilot/zethus/logs/approval-guard.log`. `ZETHUS_APPROVAL_GUARD_LOG` moves it, and `off`
+stops it. Each line records the mode, the hook event name, the top-level keys, the tool name,
+and the argument and result keys with values clipped to 300 characters, then the decision.
+Credentials in URLs, token-shaped strings and values under secret-named keys are redacted.
+It exists to capture what each host really sends, so the next stricter check is built on
+real payloads.
+
+To turn the guard off without editing the plugin, set `ZETHUS_APPROVAL_GUARD=off` in the
+host's environment, or create an empty file at `~/.copilot/zethus/approval-guard.off`.
+Every call then goes through, still logged, until the setting or the file is removed. The
+prose approval walls still bind.
+
 Include one marker in the question's text, followed by a JSON object with the exact
 proposed `toolName` and `toolArgs`. For example, after the human-readable push evidence:
 

@@ -669,7 +669,15 @@ class KitContract(unittest.TestCase):
         mirror = KIT / "agents" / path.name     # what IntelliJ reads; the header makes it longer
         self.assertLess(len(mirror.read_text(encoding="utf-8")), 30000, "the generated mirror too")
         tools = json.loads(fm["tools"])
-        self.assertTrue(set(tools) <= {"read", "search", "edit", "execute", "web", "todo", "agent"})
+        # The GitHub aliases, the CLI's background-shell reads, and every question tool the
+        # approval hook reads (tests/test_zethus_approval.py pins that each one is listed).
+        spec = importlib.util.spec_from_file_location(
+            "zethus_approval_tools", KIT / "com.github.copilot/hooks/approval_guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        allowed = {"read", "search", "edit", "execute", "web", "todo", "agent",
+                   "read_powershell", "read_bash"} | guard.QUESTIONS
+        self.assertTrue(set(tools) <= allowed, set(tools) - allowed)
 
     def test_agent_links_every_skill(self):
         text = (KIT / AGENT).read_text(encoding="utf-8")
