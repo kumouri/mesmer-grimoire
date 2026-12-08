@@ -158,7 +158,8 @@ class StopGuard(unittest.TestCase):
         for root in (KIT / "com.github.copilot", KIT):
             hooks = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
             for event, mode in (("agentStop", "stop"), ("userPromptSubmitted", "prompt")):
-                (entry,) = hooks[event]
+                # The approval guard also listens to prompts (tests/test_zethus_approval_paths.py).
+                (entry,) = [e for e in hooks[event] if "stop_guard.py" in e["powershell"]]
                 for shell in ("bash", "powershell"):
                     self.assertIn("com.github.copilot/hooks/stop_guard.py", entry[shell])
                     self.assertTrue(entry[shell].endswith(f" {mode}"), entry[shell])
