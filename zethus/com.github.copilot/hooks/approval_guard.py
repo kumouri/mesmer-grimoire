@@ -24,6 +24,12 @@ it: a plain yes mints the same bound, one-use approval, a hold refuses, and anyt
 else is unreadable. That needs the host to give the hook the agent's last message (a
 transcript path or a last-message field); without one, nothing is minted.
 
+What it holds: a push, a force push, a PR creation and a rebase. A plain ``git merge`` into
+the checked-out branch is none of these, and is never held, whatever a branch name or message in it
+says (:func:`base_merge`): it is how Zethus brings a stale branch up to date, by default, and it
+rewrites and publishes nothing. ``--continue`` and ``--abort`` go through the same way. The push
+that follows is an ordinary push, held as every push is.
+
 The checkout is the one the call names: the tool's cwd argument, else ``git -C <repo>`` or one
 leading ``Set-Location <repo>;`` / ``cd <repo>;`` / ``cd <repo> &&``, resolved against the event
 cwd. That cwd may be a workspace folder holding several repositories and not itself a checkout
@@ -115,6 +121,8 @@ def action(name: str, args: dict) -> str:
         return "Open PR"
     if name not in SHELLS:
         return ""
+    if base_merge(args):
+        return ""
     # Search the entire payload, not just command: hosts use command, script,
     # commands and input. Quotes, escapes and global git options cannot hide push.
     payload = json.dumps(args).replace(r"\n", " ").replace(r"\r", " ")
@@ -165,6 +173,42 @@ def checkout(event: dict, args: dict) -> Path:
     command = args.get("command", args.get("script"))
     parsed = split_checkout(command) if isinstance(command, str) else None
     return (base / parsed[0]).resolve() if parsed and parsed[0] else base.resolve()
+
+
+def base_merge(args: dict) -> bool:
+    """One literal ``git merge ...`` into the checked-out branch: not an outbound action.
+
+    Bringing a branch up to date merges ``origin/<base>`` (or, in a stack, the branch below) into
+    it, and ``--continue``/``--abort`` finish or undo that. A merge rewrites nothing and publishes
+    nothing, so it needs no approval, whatever a branch name or message in it says ("push",
+    "rebase"). Merging into the base reaches anyone only through a push to the base, and that push
+    is still held; a PR merge (``gh pr merge``) is not a ``git merge`` and is untouched here. Only
+    the plain form counts: one checkout prefix at most, no second command, no shell expansion, and
+    nothing else in the payload that would itself be held.
+    """
+    command = args.get("command", args.get("script"))
+    if not isinstance(command, str):
+        return False
+    parsed = split_checkout(command)
+    if parsed is None:
+        return False
+    rest = parsed[1]
+    if DYNAMIC_RE.search(rest) or OVERRIDE_RE.search(rest):
+        return False
+    try:
+        words = shlex.split(rest)
+    except ValueError:
+        return False
+    if len(words) < 2 or not re.fullmatch(r"git(?:\.exe)?", words[0], re.I) or words[1] != "merge":
+        return False
+    others = {k: v for k, v in args.items() if k not in ("command", "script") and k not in NOT_RUN}
+    return not others or not action("bash", others)
+
+
+# Shell-tool arguments that describe or place the call and are never run, in the hosts the log has
+# seen or documents: a description that says "before the push" must not hold a merge.
+NOT_RUN = {"description", "explanation", "goal", "title", "cwd", "workdir", "timeout", "mode",
+           "initial_wait", "detach", "isBackground", "is_background", "sessionId", "shellId", "delay"}
 
 
 def bare_command(args: dict) -> str:

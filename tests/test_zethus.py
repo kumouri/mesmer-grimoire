@@ -447,7 +447,7 @@ class BaseFreshness(TempRepo):
     def test_fresh_branch_passes_and_names_the_merge_base(self):
         code, out = self.check()
         self.assertEqual(code, 0, out)
-        self.assertIn("style branch-per-change · base origin/develop", out)
+        self.assertIn("style branch-per-change · update merge · base origin/develop", out)
         self.assertIn("behind   0 commit(s)", out)
         self.assertIn("ahead    1 commit(s)", out)
         mb = self.git(self.work, "merge-base", "HEAD", "origin/develop")
@@ -460,8 +460,12 @@ class BaseFreshness(TempRepo):
         self.assertEqual(code, 1, out)
         self.assertIn("STALE — 1 commit(s) behind origin/develop", out)
         self.assertIn("Bringing the branch up to date now, before any other work", out)
-        self.assertIn("or cut a fresh branch from it", out, "branch-per-change plan")
+        self.assertIn("git merge origin/develop on this branch, a merge commit", out,
+                      "a merge from the base, by default")
         self.assertIn("re-run base-freshness to confirm", out)
+        self.assertIn("Nothing is rewritten, so no force push", out)
+        self.assertNotIn("force-with-lease", out)
+        self.assertNotIn("Approval wall", out, "a merge needs no approval of its own")
 
     def test_no_fetch_reports_the_last_fetch_and_says_so(self):
         self.land_on_base(2)
@@ -479,8 +483,28 @@ class BaseFreshness(TempRepo):
         self.assertIn("(allowed: 2)", out)
         self.assertEqual(self.check("--max-behind", "5")[0], 0, "the flag overrides config")
 
-    def test_rebase_style_advice_and_rewritten_branch(self):
+    def test_rebase_style_with_no_update_key_merges_and_pushes_plainly(self):
+        """An install whose config says style "rebase", and nothing about updating, merges."""
         self.set_config({"style": "rebase"})
+        self.git(self.work, "push", "-q", "-u", "origin", "feature/x")
+        self.land_on_base(1)
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("style rebase · update merge", out)
+        self.assertIn("git merge origin/develop on this branch", out)
+        self.assertNotIn("git rebase", out)
+        self.assertNotIn("force-with-lease", out)
+
+        self.git(self.work, "merge", "-q", "--no-edit", "origin/develop")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        new_base = self.git(self.work, "rev-parse", "origin/develop")
+        self.assertIn(f"diff base (merge-base) {new_base[:12]}", out, "the base moved with it")
+        self.assertIn("upstream origin/feature/x — contained in HEAD: a plain push", out,
+                      "nothing was rewritten")
+
+    def test_rebase_update_advice_and_rewritten_branch(self):
+        self.set_config({"style": "rebase", "update": "rebase"})
         self.git(self.work, "push", "-q", "-u", "origin", "feature/x")
         code, out = self.check()
         self.assertEqual(code, 0, out)
@@ -519,7 +543,7 @@ class BaseFreshness(TempRepo):
 
     def test_bad_branch_model_is_a_usage_error(self):
         for bad in ({"style": "git-flow"}, {"maxBehind": -1}, {"maxBehind": "3"},
-                    {"maxBehind": True}):
+                    {"maxBehind": True}, {"update": "squash"}, {"update": True}):
             self.set_config(bad)
             code, out = self.check("--no-fetch")
             self.assertEqual(code, 2, (bad, out))
@@ -824,8 +848,8 @@ class KitContract(unittest.TestCase):
 
         agent = (KIT / AGENT).read_text(encoding="utf-8")
         model = agent.split("## Branch model", 1)[1].split("\n**Stuck branch.**", 1)[0]
-        for rule in ("Phases are **stacked**", "pushed, not merged", "--update-refs",
-                     "pushed to the PR"):
+        for rule in ("Phases are **stacked**", "pushed, not merged",
+                     "each phase branch merging the one below", "pushed to the PR"):
             self.assertIn(rule, model)
         self.assertIn("Don't wait for the PR to merge", agent)
         self.assertNotIn("starts only once\n    the one before it is complete", agent)

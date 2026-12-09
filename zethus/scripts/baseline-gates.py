@@ -26,7 +26,9 @@ The survey's record goes to ``zethus/baseline-gates.json`` under the worktree's 
 ``--record`` names another path.
 
 ``scope`` reads that record and the change since the surveyed commit (committed, staged, unstaged
-and untracked). It fails (exit 1) when Phase -1 touched a file no finding names, other than the
+and untracked). When the branch has merged its base in since then (how Zethus brings a stale
+branch up to date), only the branch's own changes count: its first-parent commits and each merge's
+own resolutions, never the files the base brought in. It fails (exit 1) when Phase -1 touched a file no finding names, other than the
 spec directory and files named with ``--also``, or when a file whose findings are all layout rules
 (line endings, trailing whitespace, tabs, a final newline, indentation) changed in more than
 whitespace. It lists each finding as changed or untouched, and adds that to the record. The gate
@@ -216,7 +218,7 @@ def survey(args, log: RunLog) -> int:
         log(f"  refused: {len(changed)} tracked change(s): {', '.join(ln[3:] for ln in changed[:10])}")
         raise UsageError(f"not an untouched base: {len(changed)} tracked file(s) changed. Phase -1 "
                          "surveys the base before any edit: run it right after the branch is cut or "
-                         "rebased, or stash the change first (git stash push)")
+                         "brought up to date, or stash the change first (git stash push)")
     head = (git(repo, "rev-parse", "HEAD").stdout or "").strip()
     branch = (git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout or "").strip()
     log(f"  tree: clean ({untracked} untracked) at {head[:12] or '?'} on {branch or '?'}")
@@ -313,9 +315,27 @@ def survey(args, log: RunLog) -> int:
 # --------------------------------------------------------------------------- scope
 
 
+def _merged_base_in(repo: Path, since: str) -> bool:
+    """The branch merged something in (its base, by default) after the surveyed commit.
+
+    Then a plain diff from ``since`` would count every file the base changed as Phase -1's. What is
+    Phase -1's is its own commits on the first-parent line, each merge's own resolutions (``--cc``),
+    and the uncommitted work."""
+    proc = git(repo, "rev-list", "--first-parent", "--merges", f"{since}..HEAD")
+    return proc is not None and proc.returncode == 0 and bool(proc.stdout.strip())
+
+
 def _changed_files(repo: Path, since: str) -> set[str]:
     out: set[str] = set()
-    diff = git(repo, "diff", "--name-only", since)
+    if _merged_base_in(repo, since):
+        own = git(repo, "log", "--first-parent", "--cc", "--name-only", "--format=", f"{since}..HEAD")
+        if own is None or own.returncode != 0:
+            raise UsageError(f"can't list this branch's own changes since {since[:12]}: "
+                             f"{(own.stderr if own else 'git missing').strip()}")
+        out.update(p for p in own.stdout.splitlines() if p.strip())
+        diff = git(repo, "diff", "--name-only", "HEAD")
+    else:
+        diff = git(repo, "diff", "--name-only", since)
     if diff is None or diff.returncode != 0:
         raise UsageError(f"can't diff against {since[:12]}: {(diff.stderr if diff else 'git missing').strip()}")
     out.update(p for p in diff.stdout.splitlines() if p.strip())
@@ -325,12 +345,20 @@ def _changed_files(repo: Path, since: str) -> set[str]:
     return out
 
 
+_LAYOUT = ("--ignore-all-space", "--ignore-blank-lines", "--ignore-cr-at-eol")
+
+
 def _beyond_whitespace(repo: Path, since: str, path: str) -> bool:
-    proc = git(repo, "diff", "--ignore-all-space", "--ignore-blank-lines", "--ignore-cr-at-eol",
-               since, "--", path)
-    if proc is None or proc.returncode != 0:
+    if _merged_base_in(repo, since):
+        # Only this branch's own changes to the file, not what its base brought in.
+        procs = [git(repo, "log", "--first-parent", "--cc", "-p", "--format=", *_LAYOUT,
+                     f"{since}..HEAD", "--", path),
+                 git(repo, "diff", *_LAYOUT, "HEAD", "--", path)]
+    else:
+        procs = [git(repo, "diff", *_LAYOUT, since, "--", path)]
+    if any(proc is None or proc.returncode != 0 for proc in procs):
         return True
-    return any(ln.startswith("@@") for ln in proc.stdout.splitlines())
+    return any(ln.startswith("@@") for proc in procs for ln in proc.stdout.splitlines())
 
 
 def scope(args, log: RunLog) -> int:

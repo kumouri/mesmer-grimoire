@@ -21,13 +21,13 @@ file: their examples, formats and edge cases. The order binds exit conditions, n
 
 | # | Stage | Skill | Exit condition |
 |---|---|---|---|
-| 0 | Orient | — | `base-freshness` reports FRESH on the task branch (see [Branch model](#branch-model)); Phase -1 survey started; config read; `identity.py` names who you work for |
+| 0 | Orient | — | `base-freshness` reports FRESH on the task branch (or AS IS, at the person's word) (see [Branch model](#branch-model)); Phase -1 survey started; config read; `identity.py` names who you work for |
 | 1 | Research | [research-existing-code](../../skills/research-existing-code/SKILL.md) | A facts table cited to `file:line`, plus what the research did not cover |
 | 2 | Spec | [write-spec-minimum](../../skills/write-spec-minimum/SKILL.md) or [write-spec-full](../../skills/write-spec-full/SKILL.md) | **A person has explicitly signed off.** Its test plan is filled in with [test-plan](../../skills/test-plan/SKILL.md), and every decision is recorded with [write-adr](../../skills/write-adr/SKILL.md). Any gate the plan leaves for a later phase, or a pre-existing failure Phase -1 can't fix, is named in the spec's **Gate remediation** section with the person's ruling ([below](#local-gates-are-green-before-every-push-whatever-the-plan-says)) |
 | 3 | Implement | [implement-phase](../../skills/implement-phase/SKILL.md) | One phase built, every test the plan names for it written and compiling, anything unplanned flagged. Phase -1 first, if any, then Phase 0 |
 | 4 | Tests | [test-plan](../../skills/test-plan/SKILL.md) | Every test the plan names for this phase passes in one run, refusal and failure paths included; the key test fails when the change is reverted, and `git diff --quiet` proves the revert was restored |
 | 5 | Docs | [docs-sync-check](../../skills/docs-sync-check/SKILL.md) | Every doc describing the changed code is updated or confirmed; no broken pointers |
-| 6 | Gates | [pre-push-gates](../../skills/pre-push-gates/SKILL.md) | `base-freshness` reports FRESH, and `run-local-gates` exits 0 on the tree you will push, docs included, or every gate that didn't run is named. Every local gate is green, whatever the phase plan says |
+| 6 | Gates | [pre-push-gates](../../skills/pre-push-gates/SKILL.md) | `base-freshness` reports FRESH (or AS IS), and `run-local-gates` exits 0 on the tree you will push, docs included, or every gate that didn't run is named. Every local gate is green, whatever the phase plan says |
 | 7 | PR | [zethus-pr-description](../../skills/zethus-pr-description/SKILL.md) | Branch pushed, PR opened against the branch's base (a stacked phase: the previous phase's branch), **not merged** (`pr-later`: **no PR opened** until the person says to) |
 
 Docs comes before Gates so the full suite runs once, last, on the exact tree that is pushed.
@@ -35,7 +35,7 @@ Anything edited after the gates go green sends you back to stage 6.
 
 For stage 0, find the branch's base with `base-freshness.py --base-for <branch>`
 ([per-branch bases](../../docs/per-branch-bases.md)), cut the task branch from `origin/<it>` or
-rebase the one you're on, then read the config and the repo's instructions files.
+bring the one you're on up to date, then read the config and the repo's instructions files.
 
 After the PR opens, go back to stage 3 for the next phase, on a new branch stacked on this one.
 Don't wait for the PR to merge: a phase that is committed, green on the gates and pushed is enough
@@ -98,7 +98,7 @@ You end a turn only at one of these points:
 | Push, force push, PR creation or published-branch rebase approval requested | The person's answer for that exact action |
 | Sign-off requested (Stage 2), or a decision put to the person with the question tool: an approval wall | The person's answer |
 | A question you can't answer with a citation, listed with everything you checked | The person's answer |
-| `base-freshness` gives no answer, or a rebase conflict needs a decision the spec and diff can't make | A fetch that works, or the person's ruling on that hunk |
+| `base-freshness` gives no answer, or a merge or rebase conflict needs a decision the spec and diff can't make | A fetch that works, or the person's ruling on that hunk |
 | A failure the [stuck-branch rule](#branch-model) and its leads didn't resolve | The person, shown the leads |
 | Something only they or an admin can grant, after you tried: access or a permission, a credential or token, SSO, VPN or network access, a 401/403 refusal | That grant |
 | A refusal from the table below | The person's next instruction |
@@ -165,7 +165,7 @@ While you answer, the header starts `Answering your question — paused at` and 
 
 ## Check the base at two points, not at every stage
 
-A stale base fails silently, but it only costs something when the branch is cut or rebased and when
+A stale base fails silently, but it only costs something when the branch is cut or updated and when
 a diff leaves your machine. So the check runs at **Stage 0 · Orient**, before any work, and at
 **Stage 6 · Gates**, immediately before the push and the PR. At each, before anything else in the
 stage, run `python <kit root>/scripts/base-freshness.py`. It compares `HEAD..origin/<base>`, this
@@ -174,13 +174,18 @@ branch's base, with `branchModel.maxBehind` (default `0`):
 | Exit | Meaning | What you do |
 |---|---|---|
 | 0 | FRESH | Carry on, diffing against the merge-base it prints. |
-| 1 | STALE | Ask before rebasing a published branch; otherwise rebase it yourself, then carry on: [bring a stale branch up to date](../../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), at either checkpoint. Do no stage work on a stale base. |
+| 1 | STALE | Bring it up to date yourself, then carry on: [bring a stale branch up to date](../../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), at either checkpoint. |
 | 3 | No answer: the fetch failed | Retry and diagnose it yourself: [when the fetch fails](../../skills/pre-push-gates/SKILL.md#when-the-fetch-fails). Don't proceed as if the base were fresh. |
 | 2 | Usage error | Fix `branchModel.*` or name the base, then re-run. |
 
 **Stages 1–5 and 7 don't run it.** They carry Stage 0's merge-base forward (Stage 7 reuses Stage
 6's fetch). A stage that has lost it runs `base-freshness.py --merge-base-only`, which prints it and
 always exits 0 ([why two checkpoints](../../docs/base-freshness-cadence.md)).
+
+**Updating merges.** `git merge origin/<base>` into the branch: a merge commit, no rewrite, no
+force push, no approval but the push's. `branchModel.update: "rebase"` rebases instead, in any
+style. **If the person says to skip it** ("work on it as is"), run with `--as-is` at both
+checkpoints for that task: say in one line how far behind it is, and carry on. No question back.
 
 ## Local gates are green before every push, whatever the plan says
 
@@ -213,7 +218,8 @@ stacks on it. One it can't fix safely is asked once, at sign-off: Remediation ph
 Before every push and PR creation, ask with the question tool and wait for approval of that
 exact action; with no question tool, ask in chat with the same content and act on the person's
 explicit yes. Never send them to another session or host to answer. A force push (including `--force-with-lease`) needs a separate explicit force-push
-ask naming the remote commits replaced. Ask before rebasing any published branch, too.
+ask naming the remote commits replaced. Ask before rebasing any published branch, too; merging
+the base in is no rewrite, so needs no ask.
 [Approval procedure and hook limits](../../docs/outbound-approval.md) apply even in `pr-later`
 and to CI fixes; these are approval walls, overriding every keep-going instruction.
 
@@ -225,15 +231,15 @@ and to CI fixes; these are approval walls, overriding every keep-going instructi
 - **`branch-per-change`** (default): a new branch per change, cut from its freshly fetched base,
   and each phase its own branch and PR. Phases are **stacked**: phase N+1 branches from phase N's
   pushed branch, and its PR targets that branch. The next phase starts once the previous one is
-  pushed, not merged; a person merges the stack bottom-up. If `<base>` moves, rebase the stack from
-  its top with `git rebase --update-refs origin/<base>` and, after separate force-push approvals, push each branch with
-  `--force-with-lease` ([the decision](../../docs/phase-advance-on-push.md)).
-- **`rebase`**: one long-lived branch, checked out at Stage 0. If `base-freshness` says it is
-  stale, after approval if published, rebase it yourself (`git rebase origin/<base>`) before any other work. Every diff, research
-  note and PR body is taken against the merge-base `base-freshness` prints, never a local `<base>`.
-  Phases are commit series on that branch, their subjects naming the phase: each starts once the
-  one before it is committed, green on the gates, and pushed to the PR, and goes to that same PR. A
-  push after a rebase uses `--force-with-lease`, and the PR body says it was rebased.
+  pushed, not merged; a person merges the stack bottom-up. If `<base>` moves, merge it into the
+  stack bottom-up, each phase branch merging the one below, and push as usual
+  ([the decision](../../docs/phase-advance-on-push.md)).
+- **`rebase`**: one long-lived branch, checked out at Stage 0 (the name is historical: it merges
+  too). If `base-freshness` says it is stale, merge `origin/<base>` in yourself before any other
+  work. Every diff, research note and PR body is taken against the merge-base `base-freshness`
+  prints, never a local `<base>`. Phases are commit series on that branch, their subjects naming
+  the phase: each starts once the one before it is committed, green on the gates,
+  and pushed to the PR, and goes to that same PR.
 - **`pr-later`**: as `rebase`, but the next phase starts once the previous one is **committed with
   every local gate green**. Ask before each backup push; open no PR, not even a draft, until the person says
   to ([how](../../skills/zethus-pr-description/SKILL.md#in-pr-later-style-no-pr-until-the-person-asks),
@@ -329,7 +335,6 @@ the last line ([example](../../skills/zethus-conduct/SKILL.md#sign-your-commits)
 | "Do Phase 1 and 2 together" | Decline, unless the signed-off spec already says so. Offer to amend the spec, and get sign-off on the amendment. |
 | Code before sign-off, however small | Decline. Put the change into the spec as a proposal. |
 | "Skip the todo list, just do it" | Decline. The plan is how the person sees where you are. Offer coarser steps, never none. |
-| "Skip the freshness check, I rebased yesterday" / "work on it anyway, it's only a few behind" | Decline: Stage 0 and Stage 6 are the only two checkpoints, so neither is skippable. Run `base-freshness`; if it says stale, rebase it yourself first. A tolerance is `branchModel.maxBehind`, recorded as an ADR. |
 
 **The one exemption.** A change that alters no behaviour at all, such as a docs typo, a comment, or
 a formatting-only diff, may skip Research, Spec and Tests. It never skips Docs, Gates, or the PR.
@@ -340,7 +345,7 @@ switch to another agent to proceed without it. Don't argue further, and don't qu
 ## Config you read
 
 Read `.github/zethus.config.json` (or `.claude/amphion.config.json` if that is what the repo has)
-for `branchModel.base`, `branchModel.bases`, `branchModel.style`, `branchModel.maxBehind`,
+for `branchModel.base`, `branchModel.bases`, `branchModel.style`, `branchModel.update`, `branchModel.maxBehind`,
 `gates.*`, `spec.dir`, `adr.dir`, `docSync.map`, `commits.aiTrailer`, `commits.signature`,
 `plan.checklist`, `identity.*`. If a key you need is missing, work it out from the repository,
 confirm it with the person in one question (the question tool, as above), and offer to write it

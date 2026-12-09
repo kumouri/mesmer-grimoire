@@ -15,9 +15,13 @@ of these actions. Silence, cancellation and a non-interactive run mean hold.
 2. Before creating each PR, prepare its body and ask with its title, base, head and
    the explicit statement that it will not merge. Offer **Open PR** and **Hold**.
    `pr-later` still opens nothing until asked; its backup push needs its own approval.
-3. Before rebasing any branch already on a remote, ask first, naming every affected
-   branch in a stack and the published commits to rewrite. Offer **Rebase** and
-   **Hold**. Unpublished branches may still be rebased locally without asking.
+3. Before rebasing any branch already on a remote (only under `branchModel.update:
+   "rebase"`), ask first, naming every affected branch in a stack and the published
+   commits to rewrite. Offer **Rebase** and **Hold**. Unpublished branches may still be
+   rebased locally without asking. Merging the base into the working branch, the default
+   way a stale branch is updated, rewrites nothing and publishes nothing: it needs no ask,
+   and neither do its `--continue` and `--abort`. The push after it is an ordinary push
+   (step 1). "A merge" as a wall still means merging a PR or merging into the base.
 4. After a rebase, re-run the gates. A force push is a new, separate question: call it
    a **force push**, including `--force-with-lease`. Show the remote tip and the IDs
    and subjects of commits it replaces (`git log HEAD..refs/remotes/<remote>/<branch>`),
@@ -40,7 +44,11 @@ advance locally when committed and green. Never merge.
 
 The plugin registers [approval_guard.py](../com.github.copilot/hooks/approval_guard.py)
 for `preToolUse` and `postToolUse` in both plugin layouts. It recognizes visible git
-pushes, PR creation commands and rebases, and refuses only what it can read:
+pushes, PR creation commands and rebases, and refuses only what it can read. A plain
+`git merge` into the checked-out branch is none of those: it passes untouched in every
+checkout form below, whatever a branch name or message in it says ([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
+A merge chained to another command (`git merge … && git push`) is still read as a whole, as
+before. For the calls it does hold:
 
 | What the hook has | What it does |
 |---|---|

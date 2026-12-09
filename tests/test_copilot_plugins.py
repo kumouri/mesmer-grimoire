@@ -197,7 +197,7 @@ class SessionStartHook(unittest.TestCase):
     def test_injects_the_agreement_and_says_where_the_kit_is(self):
         text = self.context(self.project())
         root = ZETHUS.as_posix()
-        self.assertIn("Never work on a stale base", text)
+        self.assertIn("Don't build on a stale base unasked", text)
         self.assertIn(f"python {root}/scripts/base-freshness.py", text)
         self.assertIn(f"Zethus kit root: `{root}`", text)
         self.assertIn(f"Scripts: `{root}/scripts/`", text)
@@ -223,14 +223,14 @@ class SessionStartHook(unittest.TestCase):
         (copy / "zethus.instructions.md").write_text("rules", encoding="utf-8")
         text = self.context(self.project())
         self.assertIn(f"python {ZETHUS.as_posix()}/install.py --user --migrate-to-plugin", text)
-        self.assertNotIn("Never work on a stale base", text)
+        self.assertNotIn("Don't build on a stale base unasked", text)
 
     def test_a_workspace_folder_that_is_not_a_checkout_still_gets_the_agreement(self):
         """An IntelliJ workspace session's cwd holds several repositories and is not one itself."""
         for name in ("alpha", "beta"):
             subprocess.run(["git", "init", "-q", str(self.project(name))], check=True)
         text = self.context(self.project())
-        self.assertIn("Never work on a stale base", text)
+        self.assertIn("Don't build on a stale base unasked", text)
         self.assertIn("## Who you are working for", text)
 
     def test_bad_input_fails_open(self):

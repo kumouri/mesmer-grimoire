@@ -99,7 +99,8 @@ When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` o
 In `pr-later` style, with no PR yet, mark it `on branch (<sha>)` once pushed, or
 `committed (<sha>)` while local, never `in review`.
 Add an **As built** list: every deviation from this spec, each with its reason (in `pr-later`
-style, also the phase's gate table and any rebase, since no PR holds them yet).
+style, also the phase's gate table and any merge from, or rebase onto, the base, since no PR
+holds them yet).
 
 ## Pre-existing gate failures
 

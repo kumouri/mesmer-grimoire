@@ -106,8 +106,10 @@ failure that was already on the base: [Phase -1](phase-minus-one.md) fixes those
 and asks about one it can't fix safely once, at sign-off.
 
 It refuses a stop whose `Why:` is a stale base, too: the agent [rebases a stale branch
-itself](base-freshness-cadence.md#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself). A
-`Why:` that names a failed fetch or a rebase conflict it can't decide is still a real stop.
+itself](base-freshness-cadence.md#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)
+(since 2026-12-09, [by merging the base in](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). A
+`Why:` that names a failed fetch or a merge or rebase conflict it can't decide is still a real
+stop, and so is one saying the branch was left as it stands at the person's word.
 
 Since 2026-11-10 it also refuses a stop that hands the person a job the agent can do itself
 ([do the work yourself](do-the-work-yourself.md)): a `Why:` that waits on the person to run,

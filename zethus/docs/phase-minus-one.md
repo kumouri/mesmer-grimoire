@@ -32,7 +32,7 @@ Nothing looked at the base before the work started.
 
 ## The rules
 
-1. **Survey the untouched base.** At Stage 0, once the branch is cut or rebased and before any
+1. **Survey the untouched base.** At Stage 0, once the branch is cut or brought up to date and before any
    edit, run `baseline-gates.py survey`. It runs every gate `run-local-gates --list` shows (the
    same list `pre-push-gates` compares against the CI config, a Jenkinsfile or a workflow) on a
    working tree with no tracked changes, and refuses a tree that has them. It records each failure
