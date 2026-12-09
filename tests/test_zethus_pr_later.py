@@ -81,11 +81,20 @@ class StaleMessage(unittest.TestCase):
                                upstream="origin/feature/x" if rewritten else None,
                                rewritten=rewritten or None)
 
-    def test_says_to_rebase_the_working_branch_and_open_no_pr(self):
+    def test_says_to_merge_the_base_into_the_working_branch_and_open_no_pr(self):
         out = "\n".join(fresh.report(self.freshness(False), fetched=True))
-        self.assertIn("style pr-later", out)
+        self.assertIn("style pr-later · update merge", out)
         self.assertIn("STALE — 2 commit(s) behind origin/develop. Bringing the branch up to date now",
                       out)
+        self.assertIn("git merge origin/develop on this branch", out)
+        self.assertIn("note the merge in the spec's As built list, and open no PR for it", out)
+        self.assertNotIn("force-with-lease", out, "a merge rewrites nothing")
+        self.assertNotIn("say in the PR", out, "there is no PR to say it in")
+
+    def test_with_update_rebase_says_to_rebase_the_working_branch(self):
+        f = self.freshness(False)
+        f.update = "rebase"
+        out = "\n".join(fresh.report(f, fetched=True))
         self.assertIn("git rebase origin/develop on the working branch", out)
         self.assertIn("note the rebase in the spec's As built list, and open no PR for it", out)
         self.assertNotIn("say in the PR", out, "there is no PR to say it in")
@@ -154,7 +163,7 @@ class NoPrUntilAsked(unittest.TestCase):
     def test_the_pre_push_gates_point_there(self):
         text = flat(GATES)
         self.assertIn("In `pr-later` style: commit and push the branch, open no PR", text)
-        self.assertIn("| `pr-later` | `git rebase origin/<base>` on the working branch.", text)
+        self.assertIn("In `pr-later` there is no PR: the note goes in the spec's *As built* list", text)
         self.assertIn("in-pr-later-style-no-pr-until-the-person-asks", text)
 
     def test_the_agent_links_the_procedure(self):

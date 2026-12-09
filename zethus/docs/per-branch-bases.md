@@ -32,7 +32,7 @@ branch's base:
 
 A base the map picks has a base of its own, looked up the same way, up to the default base: a
 **chain**, here `search/ranking → epic/search → develop`. Everything that used the one `<base>`
-now uses the branch's own base: the freshness check and its two checkpoints, the rebase steps, the
+now uses the branch's own base: the freshness check and its two checkpoints, the update steps, the
 PR target, stacked phases, `pr-later`, and the text of the spec and the PR. With no map, every
 branch's base is the default base and nothing behaves differently. Which base a branch got, and
 why, goes in the run log.
@@ -82,22 +82,25 @@ for a chain of more than one link it prints the chain and what the PR targets.
 | `base-freshness` | The count in `HEAD..origin/<base>`, the merge-base, and the STALE plan |
 | The two checkpoints | Unchanged: Stage 0 and the pre-push gates, once each per change. A child is gated against its parent, the parent against the integration branch when the parent is the branch being worked on. `--base-for`, like `--merge-base-only`, never gates |
 | Stage 0 | What a new branch is cut from: `--base-for <name>` before cutting it |
-| Rebase steps | `git rebase origin/<base>` is the branch's base, in every style ([pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)) |
+| Update steps | `git merge origin/<base>` (or, under `branchModel.update: "rebase"`, `git rebase origin/<base>`) is the branch's base, in every style ([pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)) |
 | PR target | The branch's base; a stacked phase still targets the previous phase's branch, and its freshness is still measured against the base |
 | `pr-later` | The one PR, when the person says to open it, targets the branch's base |
-| Spec and PR text | The base named in a PR body, a rebase note, or an *As built* list is the branch's own |
+| Spec and PR text | The base named in a PR body, an update note, or an *As built* list is the branch's own |
 
 ### When the parent moves
 
 Freshness is always measured against the parent's **current tip**, as just fetched. A parent that
-gained commits makes the child STALE at the next checkpoint, and the child is rebased onto
-`origin/<parent>` like any stale branch.
+gained commits makes the child STALE at the next checkpoint, and the child merges
+`origin/<parent>` in like any stale branch (since 2026-12-09; it was rebased onto it before, and
+still is under `branchModel.update: "rebase"`, [why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 
 A parent that was **rewritten**, rebased onto its own base and force-pushed, needs more care: a
 plain `git rebase origin/<parent>` would replay the parent's old commits under the child. The
 script finds that case with `git merge-base --fork-point` (the reflog of `origin/<parent>` still
 holds the old tip) and prints an `onto` line, so the child replays only its own commits:
-`git rebase --onto origin/<parent> <fork point>`.
+`git rebase --onto origin/<parent> <fork point>`. Under the default `branchModel.update: "merge"`
+the child merges the rewritten parent in instead, and the `onto` line says so: where only the old
+and new copies of the same commits differ, the parent's side wins.
 
 ### When the parent merges
 
@@ -105,13 +108,15 @@ When the parent has merged, the child's base moves up a link, to the parent's ba
 prints `RETARGET` and measures the child against the new base. The parent counts as merged when:
 
 - it is **gone from the remote**: `git ls-remote` after the fetch no longer lists it (a squash or
-  rebase merge, then the branch deleted). The STALE plan then uses `--onto` with the last commit
+  rebase merge, then the branch deleted). Under `branchModel.update: "rebase"` the STALE plan
+  then uses `--onto` with the last commit
   of the old parent the child holds, so a squash merge doesn't bring the parent's commits back;
 - or it has **merged into its own base with a merge commit**: it is an ancestor of its base, but
   not on its base's first-parent line.
 
 The report says to retarget the PR (`gh pr edit --base <new base>`; in `pr-later`, note it in the
-spec), rebase onto the new base, and remove the map entry once no branch needs it. A base that is
+spec), bring the branch up to date with the new base, and remove the map entry once no branch
+needs it. A base that is
 missing from the remote looks the same whether it merged and was deleted or was mistyped in the
 map, so the `RETARGET` line names both. The check then runs against the next base up, which is
 stricter, rather than against a branch that isn't there. A
@@ -120,7 +125,7 @@ its base until the parent is deleted.
 
 ### When the parent is behind its own base
 
-The `parent` line says so, at the child's checkpoints, and it doesn't gate the child. Rebasing the
+The `parent` line says so, at the child's checkpoints, and it doesn't gate the child. Updating the
 child can't fix it, and fixing it means rewriting or merging into a branch that this change isn't
 on and that other branches may be built on. The agent names it in its report and the PR body, and
 the parent is brought up to date at its own checkpoints, the next time work happens on it, or now

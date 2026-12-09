@@ -31,42 +31,58 @@ record is ``docs/per-branch-bases.md``.
 branch being checked. The parent is the child's base, so the fetch that finds the parent moved is
 the one that finds the child stale. Three things about the links above are reported as well:
 
-- **The parent is behind its own base** (the ``parent`` line). Not gated here, since rebasing the
+- **The parent is behind its own base** (the ``parent`` line). Not gated here, since updating the
   child can't fix it; it is synced at the parent's own checkpoints, or now if the person says so
   (pre-push-gates: *Keep a chain of bases in sync*).
-- **The parent was rewritten** since this branch forked from it (it was rebased onto its own base):
-  found with ``git merge-base --fork-point``. The STALE plan then replays only this branch's own
-  commits, ``git rebase --onto <remote>/<parent> <fork point>``, so the parent's old commits don't
-  come back.
+- **The parent was rewritten** since this branch forked from it (someone rebased it onto its own
+  base): found with ``git merge-base --fork-point``. Under ``branchModel.update: "rebase"`` the
+  STALE plan then replays only this branch's own commits, ``git rebase --onto <remote>/<parent>
+  <fork point>``, so the parent's old commits don't come back. Under the default ``"merge"`` the
+  ``onto`` line says the merge brings the rewritten parent in as it is now.
 - **The parent has merged, so the branch moves up a link** (``RETARGET``): when the parent is gone
   from the remote (``git ls-remote`` after the fetch), or has merged into its own base with a merge
   commit, the branch's base becomes the parent's base, and so on up the chain. The report says to
-  retarget the PR and rebase onto the new base. A fast-forward merge is not told apart from a
-  parent with no commits of its own; a squash or rebase merge is seen once the branch is deleted.
+  retarget the PR and bring the branch up to date with the new base. A fast-forward merge is not
+  told apart from a parent with no commits of its own; a squash or rebase merge is seen once the
+  branch is deleted.
 
 The report names the **merge-base**, the commit every diff, research note and PR body should be
 taken against, and whether the branch was rewritten since it was last pushed (a rebase: the PR body
-must say so). Neither affects the exit code.
+must say so). Neither affects the exit code. After a merge from the base the merge-base is the
+base's tip, so ``git diff <remote>/<base>...HEAD`` still shows only this branch's change.
 
-``branchModel.style`` is ``"branch-per-change"`` (default: a new branch per change, cut from the
-freshly fetched base), ``"rebase"`` (one long-lived branch, kept rebased onto the base) or
-``"pr-later"`` (one working branch kept rebased onto the base, with no PR open yet; see
-``docs/phase-advance-without-pr.md``). Every style runs the same check; only the steps for catching
-up differ, and a ``pr-later`` branch has no PR body to note a rebase in, so the spec records it.
+**How a stale branch is brought up to date** is ``branchModel.update``: ``"merge"`` (default:
+``git merge <remote>/<base>`` into the branch, a merge commit, so nothing is rewritten and the push
+after it is a plain one) or ``"rebase"`` (the branch is rebased onto the base, and a published one
+then needs a force push). It is the same in every style.
 
-**A STALE result is not handed to a person.** The agent asks before rewriting a published branch,
-then brings it up to date itself. The STALE line describes the procedure:
-rebase onto ``<remote>/<base>``, resolve any conflicts, re-run this check, re-run the gates if work
-was already written, and ask separately before a force push with ``--force-with-lease``.
+``branchModel.style`` says how branches and PRs are laid out, and no longer decides how a stale
+branch is updated: ``"branch-per-change"`` (default: a new branch per change, cut from the freshly
+fetched base), ``"rebase"`` (one long-lived branch kept up to date with the base; the name is
+historical, and it merges like every style unless ``branchModel.update`` says ``"rebase"``) or
+``"pr-later"`` (one working branch kept up to date with the base, with no PR open yet; see
+``docs/phase-advance-without-pr.md``). Every style runs the same check; a ``pr-later`` branch has no
+PR body to note an update in, so the spec records it.
+
+**A STALE result is not handed to a person.** The agent brings the branch up to date itself, and
+the STALE line describes the procedure: merge ``<remote>/<base>`` in (or, under ``"rebase"``, ask
+before rewriting a published branch, rebase, and ask separately before a ``--force-with-lease``
+push), resolve any conflicts, re-run this check, and re-run the gates if work was already written.
 The full procedure is "Bring a stale branch up to date" in ``skills/pre-push-gates/SKILL.md``.
-Besides these approval walls, a failed fetch (exit
-3), or a conflict the spec and the diff can't settle, stops the work, and a failed fetch only once
-the agent has retried and diagnosed it and what's left is access only the person holds ("When the
-fetch fails", same skill). The NO ANSWER line says that, too.
+Besides the approval walls (every push; a published rebase and a force push under ``"rebase"``), a
+failed fetch (exit 3), or a conflict the spec and the diff can't settle, stops the work, and a
+failed fetch only once the agent has retried and diagnosed it and what's left is access only the
+person holds ("When the fetch fails", same skill). The NO ANSWER line says that, too.
+
+**The person can skip the update** for one task ("work on it as is"): ``--as-is`` reports how many
+commits behind the branch is, in one line (``AS IS``), and exits 0 at either checkpoint. A failed
+fetch under ``--as-is`` reports as of the last fetch and exits 0 too: the person said not to update,
+so there is nothing to wait for. The decision record is ``docs/base-freshness-cadence.md``
+(amendment of 2026-12-09).
 
 **The gate runs at two points, not at every stage:** Stage 0 (Orient), so the branch is cut from
-or rebased onto a fresh base, and ``pre-push-gates``, so the pushed diff and the PR are against
-the current base. Nothing in between re-runs it. A stage that needs only the **merge-base** to
+or brought up to date with a fresh base, and ``pre-push-gates``, so the pushed diff and the PR are
+against the current base. Nothing in between re-runs it. A stage that needs only the **merge-base** to
 diff against asks for it with ``--merge-base-only``: that mode prints the merge-base and exits 0
 whatever the branch's freshness, so it can never stop a stage. ``--base-for BRANCH`` prints the
 base a branch of that name gets, and its chain, and exits 0 too: Stage 0 uses it to know what to
@@ -80,10 +96,11 @@ carries the run's id. The log is ``~/.copilot/zethus/logs/base-freshness.log`` u
 ``$ZETHUS_BASE_LOG`` names another; ``off`` turns it off. It holds branch names and commit ids,
 nothing personal.
 
-Exit codes: 0 fresh (behind <= maxBehind) · 1 stale: the agent rebases before anything else ·
-2 usage error (not a git repo, bad config, base not found) · 3 no answer: the fetch failed, so
-freshness is unknown and must not be assumed. With ``--merge-base-only`` or ``--base-for`` the only
-non-zero code is 2: there is no gate to fail, and a failed fetch falls back to the last one.
+Exit codes: 0 fresh (behind <= maxBehind), or ``--as-is`` · 1 stale: the agent brings the branch
+up to date before anything else · 2 usage error (not a git repo, bad config, base not found) · 3 no
+answer: the fetch failed, so freshness is unknown and must not be assumed. With
+``--merge-base-only``, ``--base-for`` or ``--as-is`` the only non-zero code is 2: there is no gate
+to fail, and a failed fetch falls back to the last one.
 """
 from __future__ import annotations
 
@@ -101,6 +118,8 @@ from _common import (RunLog, UsageError, cfg, find_repo_root, git, load_config, 
 
 STYLES = ("branch-per-change", "rebase", "pr-later")
 DEFAULT_STYLE = "branch-per-change"
+UPDATES = ("merge", "rebase")     # how a stale branch is brought up to date; style doesn't decide it
+DEFAULT_UPDATE = "merge"
 LOG_ENV = "ZETHUS_BASE_LOG"
 LOG_NAME = "base-freshness.log"
 MAX_CHAIN = 10          # links; a longer chain is a config mistake, not a branch model
@@ -152,6 +171,7 @@ class Freshness:
     parents: list[str] = field(default_factory=list)     # "origin/p is n behind origin/q"
     onto: str | None = None          # rebase --onto <ref> <this>: replay only this branch's commits
     onto_why: str = ""               # what made a plain rebase wrong (rewritten or merged parent)
+    update: str = DEFAULT_UPDATE     # branchModel.update: "merge" (default) or "rebase"
 
     @property
     def stale(self) -> bool:
@@ -184,7 +204,21 @@ def branch_model(config: dict) -> tuple[str, int]:
     if isinstance(max_behind, bool) or not isinstance(max_behind, int) or max_behind < 0:
         raise UsageError(f"branchModel.maxBehind must be a whole number >= 0; got {max_behind!r}")
     bases_map(config)
+    update_mode(config)
     return style, max_behind
+
+
+def update_mode(config: dict) -> str:
+    """``branchModel.update``, validated: ``"merge"`` (default) or ``"rebase"``.
+
+    Absent, it is ``"merge"`` in every style, ``"rebase"`` and ``"pr-later"`` included: the style
+    lays out branches and PRs, and no longer decides how a stale branch is updated."""
+    mode = cfg(config, "branchModel.update", DEFAULT_UPDATE)
+    if mode is None:
+        return DEFAULT_UPDATE
+    if mode not in UPDATES:
+        raise UsageError(f"branchModel.update must be one of {', '.join(UPDATES)}; got {mode!r}")
+    return mode
 
 
 def bases_map(config: dict) -> dict[str, str]:
@@ -382,10 +416,11 @@ def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None 
     if _git_out(repo, "rev-parse", "--git-dir") is None:
         raise UsageError("not a git repository (or git is not installed)")
     style, cfg_max = branch_model(config)
+    update = update_mode(config)
     if max_behind is not None and max_behind < 0:
         raise UsageError("--max-behind must be >= 0")
     branch = current_branch(repo)
-    log(f"check: branch {branch or 'HEAD (detached)'} style={style} maxBehind="
+    log(f"check: branch {branch or 'HEAD (detached)'} style={style} update={update} maxBehind="
         f"{cfg_max if max_behind is None else max_behind}"
         + ("" if max_behind is None else " (--max-behind)"))
     if base:
@@ -422,7 +457,7 @@ def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None 
                        cfg_max if max_behind is None else max_behind,
                        merge_base, upstream, rewritten, why=choice.why, chain=choice.names,
                        retargets=choice.retargets, parents=_parents(repo, remote, choice, log),
-                       onto=onto, onto_why=onto_why)
+                       onto=onto, onto_why=onto_why, update=update)
     log(f"  counts: behind {behind} ahead {ahead} merge-base {merge_base[:12] or 'none'} "
         f"upstream {upstream or 'none'} rewritten {rewritten}")
     return result
@@ -436,9 +471,9 @@ def _chain_lines(f: Freshness) -> list[str]:
     return lines
 
 
-def report(f: Freshness, fetched: bool) -> list[str]:
+def report(f: Freshness, fetched: bool, *, as_is: bool = False) -> list[str]:
     lines = [
-        f"base freshness · style {f.style} · base {f.ref}"
+        f"base freshness · style {f.style} · update {f.update} · base {f.ref}"
         + ("" if fetched else " (NOT fetched: as of the last fetch)"),
         *_chain_lines(f),
         f"  behind   {f.behind} commit(s) in HEAD..{f.ref} (allowed: {f.max_behind})",
@@ -450,21 +485,29 @@ def report(f: Freshness, fetched: bool) -> list[str]:
         where = ("the spec's As built list (no PR is open)" if f.style == "pr-later"
                  else "the PR")
         state = (f"rewritten since the last push: ask for specific force-push approval, then push with --force-with-lease and say in {where} "
-                 "that it was rebased" if f.rewritten else "contained in HEAD")
+                 "that it was rebased" if f.rewritten else "contained in HEAD: a plain push")
         lines.append(f"  upstream {f.upstream} — {state}")
     for parent in f.parents:
-        lines.append(f"  parent   {parent} — not gated here: rebasing this branch can't fix it. "
+        lines.append(f"  parent   {parent} — not gated here: updating this branch can't fix it. "
                      "Say so in the report and PR body; it is synced at its own checkpoints, or now "
                      "if the person says so (pre-push-gates: Keep a chain of bases in sync).")
     for reason in f.retargets:
         pr = ("note the new base in the spec's As built list (no PR is open)"
               if f.style == "pr-later" else f"retarget the PR to it (gh pr edit --base {f.base})")
-        lines.append(f"RETARGET — {reason}, so this branch's base is now {f.ref}: {pr}, rebase "
-                     f"onto it whenever it is behind (below), and remove the branchModel.bases "
-                     "entry once no branch needs it.")
+        lines.append(f"RETARGET — {reason}, so this branch's base is now {f.ref}: {pr}, bring the "
+                     f"branch up to date with it whenever it is behind (below), and remove the "
+                     "branchModel.bases entry once no branch needs it.")
+    if as_is and f.stale:
+        lines.append(as_is_line(f))
+        return lines
     if f.onto and f.stale:
-        lines.append(f"  onto     {f.onto_why}: replay only this branch's own commits, "
-                     f"git rebase --onto {f.ref} {f.onto[:12]}")
+        if f.update == "rebase":
+            lines.append(f"  onto     {f.onto_why}: replay only this branch's own commits, "
+                         f"git rebase --onto {f.ref} {f.onto[:12]}")
+        else:
+            lines.append(f"  onto     {f.onto_why}: the merge brings {f.ref} in as it is now. Where "
+                         f"only the old and new copies of the same commits differ, keep {f.ref}'s "
+                         f"side; the diff against {f.ref} then shows only this branch's change")
     if f.stale:
         lines.extend(stale_plan(f))
     else:
@@ -472,8 +515,37 @@ def report(f: Freshness, fetched: bool) -> list[str]:
     return lines
 
 
+def as_is_line(f: Freshness) -> str:
+    """The one line for a branch the person said to work on as it stands."""
+    return (f"AS IS — {f.behind} commit(s) behind {f.ref}; working on the branch as it stands, as the "
+            "person said, without updating it. Say this line once, then carry on.")
+
+
 def stale_plan(f: Freshness) -> list[str]:
-    """What the agent does next about a stale branch: it rebases it itself, then carries on."""
+    """What the agent does next about a stale branch: it brings it up to date itself, then carries on."""
+    if f.update == "rebase":
+        return _rebase_plan(f)
+    if f.style == "pr-later":
+        push = ("then push the branch only if it was pushed before, after the usual push approval; no "
+                "PR is open, so note the merge in the spec's As built list, and open no PR for it")
+    else:
+        push = "then push it after the usual push approval, a plain push"
+    how = (f"git merge {f.ref} on this branch, a merge commit (a stack bottom-up: each phase branch "
+           f"merges the one below it), resolve any conflicts in the merge, re-run base-freshness to "
+           f"confirm, re-run the gates if work was already written, {push}. Nothing is rewritten, so "
+           f"no force push")
+    return [
+        f"STALE — {f.behind} commit(s) behind {f.ref}. Bringing the branch up to date now, before "
+        f"any other work: {how}.",
+        "  then carry on. Besides the usual push approval, stop only for a conflict the spec and the diff can't settle: name the hunk "
+        "and why, with the merge paused cleanly (the hunk's markers intact) or undone with "
+        "git merge --abort, never half-applied (pre-push-gates: Bring a stale branch up to date).",
+        "  If the person said to work on the branch as it stands, re-run with --as-is instead.",
+    ]
+
+
+def _rebase_plan(f: Freshness) -> list[str]:
+    """``branchModel.update: "rebase"``: the explicit choice to rebase, with its approval walls."""
     rebase = f"git rebase --onto {f.ref} {f.onto[:12]}" if f.onto else f"git rebase {f.ref}"
     if f.style == "rebase":
         how = (f"{rebase} (--update-refs if branches are stacked on it), resolve any "
@@ -489,12 +561,13 @@ def stale_plan(f: Freshness) -> list[str]:
         how = (f"rebase onto {f.ref}{onto} (a stack from its top with --update-refs), or cut a "
                f"fresh branch from it and move the work across; resolve any conflicts, re-run "
                f"base-freshness to confirm, and re-run the gates if work was already written")
-    return ["Approval wall: ask before rebasing any published branch; ask separately before every push, naming remote commits replaced for a force push.",
+    return ["Approval wall (branchModel.update is \"rebase\"): ask before rebasing any published branch; ask separately before every push, naming remote commits replaced for a force push.",
         f"STALE — {f.behind} commit(s) behind {f.ref}. Bringing the branch up to date now, before "
         f"any other work: {how}.",
         "  then carry on. Stop at each approval wall, and for a conflict the spec and the diff can't settle: name the "
         "hunk and why, with the rebase paused cleanly or aborted, never half-applied "
         "(pre-push-gates: Bring a stale branch up to date).",
+        "  If the person said to work on the branch as it stands, re-run with --as-is instead.",
     ]
 
 
@@ -546,7 +619,8 @@ def _fetch_failure(proc) -> str:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="base-freshness",
                                 description="Say whether the branch is behind its base, so the "
-                                            "agent rebases it before any other work.")
+                                            "agent brings it up to date (a merge, by default) "
+                                            "before any other work.")
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
     p.add_argument("--remote", default="origin", help="remote holding the base (default: origin)")
@@ -561,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base-for", metavar="BRANCH",
                    help="print the base a branch of this name gets, and its chain, and exit 0: "
                         "what to cut it from and what its PR targets; never gates")
+    p.add_argument("--as-is", action="store_true",
+                   help="the person said to work on the branch as it stands: say in one line how "
+                        "many commits behind it is, and exit 0 (no update, no gate)")
     p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
                                  f"~/.copilot/zethus/logs/{LOG_NAME})")
     args = p.parse_args(argv)
@@ -578,8 +655,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run(args, log: RunLog) -> int:
     fetched = not args.no_fetch
-    gated = not (args.merge_base_only or args.base_for)
-    mode = "--base-for" if args.base_for else "--merge-base-only" if args.merge_base_only else "gate"
+    gated = not (args.merge_base_only or args.base_for or args.as_is)
+    mode = ("--base-for" if args.base_for else "--merge-base-only" if args.merge_base_only
+            else "--as-is" if args.as_is else "gate")
     log(f"base-freshness: start mode={mode} remote={args.remote} fetch={fetched} "
         f"base={args.base or '-'} max-behind={args.max_behind if args.max_behind is not None else '-'}")
     try:
@@ -623,11 +701,11 @@ def _run(args, log: RunLog) -> int:
     if args.merge_base_only:
         print("\n".join(merge_base_report(result, fetched=fetched)))
         return 0
-    verdict = "STALE" if result.stale else "FRESH"
+    verdict = ("AS IS" if args.as_is and result.stale else "STALE" if result.stale else "FRESH")
     log(f"  verdict: {verdict} ({result.behind} behind {result.ref}, allowed {result.max_behind})"
         + (f"; retargeted: {'; '.join(result.retargets)}" if result.retargets else ""))
-    print("\n".join(report(result, fetched=fetched)))
-    return 1 if result.stale else 0
+    print("\n".join(report(result, fetched=fetched, as_is=args.as_is)))
+    return 1 if result.stale and not args.as_is else 0
 
 
 if __name__ == "__main__":

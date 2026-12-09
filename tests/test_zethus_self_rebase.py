@@ -3,10 +3,12 @@
 Ceryce's report, 2026-11-10 (paraphrased; ``zethus/docs/base-freshness-cadence.md``, amendment of
 that date): at a freshness checkpoint the agent stopped and asked the person to rebase, when it
 could have brought the branch up to date itself. These tests pin that no agent file or prompt asks
-the person to rebase, that the procedure (both styles, conflicts, re-running the gates, the two
-stops it keeps) is in ``pre-push-gates``, that the script's STALE line says what the agent does
-next, that following that line really does reach FRESH, and that the stop guard refuses a stop for
-a stale base while letting a failed fetch or an undecidable conflict through.
+the person to update the branch, that the procedure (merge by default, rebase when configured,
+conflicts, re-running the gates, the two stops it keeps) is in ``pre-push-gates``, that the
+script's STALE line says what the agent does next, that following that line really does reach
+FRESH, and that the stop guard refuses a stop for a stale base while letting a failed fetch or an
+undecidable conflict through. Since 2026-12-09 the update is a merge from the base unless
+``branchModel.update`` is ``"rebase"`` (``tests/test_zethus_merge_update.py``).
 """
 from __future__ import annotations
 
@@ -90,18 +92,19 @@ class NobodyIsAskedToRebase(unittest.TestCase):
         for path in (CANONICAL, MIRROR):
             text = path.read_text(encoding="utf-8")
             (row,) = [ln for ln in text.splitlines() if ln.startswith("| 1 | STALE |")]
-            self.assertIn("Ask before rebasing a published branch", row)
-            self.assertIn("otherwise rebase it yourself, then carry on", row)
+            self.assertIn("Bring it up to date yourself, then carry on", row)
             self.assertIn(ANCHOR, row)
-            self.assertIn("Do no stage work on a stale base", row, "a stale base is still never built on")
             self.assertNotIn("Stop", row)
+            self.assertNotIn("Ask before rebasing", row, "a merge from the base needs no ask")
             table = stop_table(text)
             self.assertNotIn("reports STALE", table)
             self.assertIn("`base-freshness` gives no answer", table, "a failed fetch is still a stop")
-            self.assertIn("a rebase conflict needs a decision the spec and diff can't make", table)
-            self.assertIn("rebase it yourself (`git rebase origin/<base>`)", text, "rebase style")
-            self.assertIn("if it says stale, rebase it yourself first", text, "refusal table")
-            self.assertIn("neither is skippable", text)
+            self.assertIn("a merge or rebase conflict needs a decision the spec and diff can't make",
+                          table)
+            self.assertIn("merge `origin/<base>` in yourself", text, "rebase style merges too")
+            self.assertIn("`git merge origin/<base>` into the branch", text)
+            self.assertNotIn("neither is skippable", text, "the person can skip the update")
+            self.assertNotIn("Skip the freshness check", text, "no refusal row for the skip")
 
     def test_the_mirror_link_resolves_one_folder_shallower(self):
         self.assertIn(f"](../../skills/{ANCHOR})", CANONICAL.read_text(encoding="utf-8"))
@@ -115,13 +118,17 @@ class TheProcedure(unittest.TestCase):
         section = flat(GATES).split("## Bring a stale branch up to date", 1)[1].split(" ## ", 1)[0]
         for phrase in ("Both freshness checkpoints use this", "not the person's",
                        "git stash push --include-untracked",
-                       "git rebase origin/<base>", "cut a fresh branch",
+                       "`git merge origin/<base>` on the branch: a merge commit",
+                       "Bottom-up", "`git merge <the branch below>`",
+                       "git rebase origin/<base>", "git switch -C <branch> origin/<base>",
                        "git rebase --update-refs origin/<base>",
                        "Resolve conflicts yourself, keeping both sides' intent",
+                       "git merge --continue",
                        "Stop only for a conflict you can't decide", "never half-applied",
-                       "git rebase --abort", "the question tool", "the hunk",
+                       "git merge --abort", "git rebase --abort", "the question tool", "the hunk",
                        "re-run `python <kit root>/scripts/base-freshness.py`", "must report FRESH",
                        "not a third one", "run `run-local-gates` again",
+                       "the push is a plain one",
                        "git push --force-with-lease", "never a plain `--force`",
                        "says it was rebased", "exit 3"):
             self.assertIn(phrase, section, phrase)
@@ -129,16 +136,18 @@ class TheProcedure(unittest.TestCase):
     def test_step_0_rebases_instead_of_stopping(self):
         step0 = flat(GATES).split("0. **Check the base is fresh:**", 1)[1].split(" 1. **", 1)[0]
         self.assertIn("bring the branch up to date **yourself**", step0)
-        self.assertIn("Stop for published-branch rebase approval", step0)
-        self.assertIn("never hand the rebase work to the person", step0)
+        self.assertIn("by default a merge from the base, with no approval but the push's", step0)
+        self.assertIn("never hand that work to the person", step0)
         self.assertIn("Exit 3", step0)
+        self.assertIn("`--as-is`", step0, "the person's skip")
         self.assertNotIn("means stop", step0)
 
     def test_the_working_agreement_carries_the_short_form(self):
         text = flat(AGREEMENT)
-        for phrase in ("bring the branch up to date **yourself**", "Never hand the rebase to the person",
+        for phrase in ("bring the branch up to date **yourself**", "Never hand the update to the person",
                        "Besides approval walls, stop when the fetch still fails after you have retried and diagnosed it", "never half-applied",
-                       "A stale base is not one of those: you rebase it yourself"):
+                       "A stale base is not one of those: you bring it up to date yourself",
+                       "`git merge origin/<base>` into it", "run the check with `--as-is`"):
             self.assertIn(phrase, text, phrase)
         self.assertNotIn("an answer, a rebase)", text)
 
@@ -163,18 +172,29 @@ class StaleMessage(unittest.TestCase):
         return fresh.Freshness(style, "develop", "origin/develop", behind=2, ahead=1, max_behind=0,
                                merge_base="0" * 40, upstream=None, rewritten=None)
 
-    def test_says_what_the_agent_does_next_in_both_styles(self):
-        for style, plan in (("branch-per-change", "re-run base-freshness to confirm"),
-                            ("rebase", "git push --force-with-lease and say in the PR body")):
+    def test_says_what_the_agent_does_next_in_every_style(self):
+        for style in ("branch-per-change", "rebase", "pr-later"):
             out = "\n".join(fresh.report(self.freshness(style), fetched=True))
             self.assertIn("STALE — 2 commit(s) behind origin/develop. Bringing the branch up to date "
                           "now, before any other work", out)
-            self.assertIn(plan, out)
-            self.assertIn("--update-refs", out)
+            self.assertIn("git merge origin/develop on this branch", out, style)
+            self.assertIn("re-run base-freshness to confirm", out)
             self.assertIn("then carry on", out)
             self.assertIn("never half-applied", out)
+            self.assertNotIn("--force-with-lease", out, style)
             self.assertEqual(handovers(out), [], style)
             self.assertNotIn("Rebase before doing anything else", out, "the old instruction to a human")
+
+    def test_update_rebase_keeps_the_rebase_plan_and_its_walls(self):
+        for style, plan in (("branch-per-change", "re-run base-freshness to confirm"),
+                            ("rebase", "git push --force-with-lease and say in the PR body")):
+            f = self.freshness(style)
+            f.update = "rebase"
+            out = "\n".join(fresh.report(f, fetched=True))
+            self.assertIn(plan, out)
+            self.assertIn("--update-refs", out)
+            self.assertIn("ask before rebasing any published branch", out)
+            self.assertEqual(handovers(out), [], style)
 
 
 class FollowingTheMessageReachesFresh(unittest.TestCase):
@@ -208,7 +228,7 @@ class FollowingTheMessageReachesFresh(unittest.TestCase):
             code = fresh.main(["--repo", str(self.work), "--log", "off"])
         return code, buf.getvalue()
 
-    def test_stale_then_rebased_then_fresh_with_a_resolvable_conflict(self):
+    def test_stale_then_merged_then_fresh_with_a_resolvable_conflict(self):
         self.commit(self.work, "a.txt", "one\ntwo\nthree\nmine\n", "mine: append a line")
         self.git(self.seed, "pull", "-q", "origin", "develop")
         self.commit(self.seed, "a.txt", "ONE\ntwo\nthree\ntheirs\n", "theirs: upper-case one, append")
@@ -218,15 +238,15 @@ class FollowingTheMessageReachesFresh(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("Bringing the branch up to date now", out)
 
-        rebase = self.git(self.work, "rebase", "origin/develop")
-        self.assertNotEqual(rebase.returncode, 0, "both sides appended: a conflict to resolve")
+        merge = self.git(self.work, "merge", "--no-edit", "origin/develop")
+        self.assertNotEqual(merge.returncode, 0, "both sides appended: a conflict to resolve")
         # Keep both sides' intent: their upper-cased line and their line, then mine.
         (self.work / "a.txt").write_text("ONE\ntwo\nthree\ntheirs\nmine\n", encoding="utf-8",
                                          newline="\n")
         self.git(self.work, "add", "a.txt")
         env = dict(os.environ, GIT_EDITOR="true")
         cont = subprocess.run(["git", "-C", str(self.work), "-c", "user.name=t", "-c",
-                               "user.email=t@example.com", "rebase", "--continue"],
+                               "user.email=t@example.com", "merge", "--continue"],
                               capture_output=True, text=True, env=env)
         self.assertEqual(cont.returncode, 0, cont.stderr)
 
@@ -273,8 +293,9 @@ class StopGuard(unittest.TestCase):
             out = self.refuse(reply)
             self.assertTrue(out, why)
             reason = json.loads(out)["reason"]
-            self.assertIn("the rebase is not the person's to do", reason)
-            self.assertIn("--force-with-lease", reason)
+            self.assertIn("updating the branch is not the person's to do", reason)
+            self.assertIn("git merge origin/<base>", reason)
+            self.assertIn("nothing is rewritten, so no force push", reason)
             self.assertIn("Bring a stale branch up to date", reason)
             guard.refusals_file({"sessionId": self.sid}).unlink(missing_ok=True)
 
@@ -297,7 +318,8 @@ class StopGuard(unittest.TestCase):
             path.write_text(json.dumps({"type": "assistant.message", "data": {"content": STALE_STOP}}),
                             encoding="utf-8")
             out = json.loads(guard.remind({"transcriptPath": str(path)}))
-        self.assertIn("rebase the branch yourself first", out["additionalContext"])
+        self.assertIn("bring the branch up to date yourself first: git merge origin/<base>",
+                      out["additionalContext"])
 
 
 if __name__ == "__main__":

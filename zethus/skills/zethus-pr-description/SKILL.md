@@ -8,9 +8,10 @@ description: Write a pull request description with evidence — what and why, li
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
-Ask before rebasing a published branch; then ask separately before each force push, naming
-the remote commits it replaces. This overrides automatic push/rebase instructions below,
-including CI fixes, stack updates and `pr-later` backups. Follow
+Merging the base into the branch rewrites nothing and needs no ask of its own. Under
+`branchModel.update: "rebase"`, ask before rebasing a published branch, then ask separately before
+each force push, naming the remote commits it replaces. This overrides automatic push/rebase
+instructions below, including CI fixes, stack updates and `pr-later` backups. Follow
 [the approval procedure](../../docs/outbound-approval.md).
 
 A good description lets the reviewer read the diff already knowing what to check. It carries the
@@ -32,7 +33,8 @@ Work out this branch's base. Don't assume `main`, and don't assume the integrati
 If the gates printed `RETARGET`, the parent has merged and the base is the next one up: target the
 PR there, and say in the body that it was retargeted and from what.
 
-Read `git log --oneline origin/<base>..HEAD` and `git diff origin/<base>...HEAD`. The three-dot
+Read `git log --oneline --no-merges origin/<base>..HEAD` (`--no-merges` leaves out the merge
+commits that brought the base in) and `git diff origin/<base>...HEAD`. The three-dot
 diff is against the merge-base, so it describes *your* changes, not everything that landed on the
 base since you branched. Never diff against a local `<base>`; it is only as fresh as your last pull.
 
@@ -54,20 +56,31 @@ That fetches, prints the merge-base, and exits 0 whatever the branch's freshness
 stop this stage. `git merge-base HEAD origin/<base>` after a fetch gives the same commit. Don't
 run the gating form here: freshness is checked at Stage 0 and at the gates, not at every stage.
 
-**A rebased branch.** If `branchModel.style` is `rebase`, or `base-freshness` reported the upstream
-as *rewritten since the last push* at the gates, or you rebased the branch yourself at a freshness
-checkpoint ([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), the
-branch has been rebased. Ask for that specific force push, naming remote commits replaced; on approval, push it with
-`git push --force-with-lease`, never a plain `--force`. Then, in the PR body (under *What*), and in
-a PR comment if the PR already exists, say:
+**A branch brought up to date.** If you merged `origin/<base>` in at a freshness checkpoint
+([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), nothing was
+rewritten: the push is an ordinary one. In the PR body (under *What*), and in a PR comment if the
+PR already exists, say that the base was merged in (`origin/<base>` at the new merge-base, short
+SHA; for a chain, that `<base>` is the long-lived parent, or the base it was retargeted to), and
+which conflicts the merge resolved and how. A merge commit's own diff shows only those
+resolutions, which is where a reviewer looks for them.
+
+**A rebased branch.** If `branchModel.update` is `"rebase"` and you rebased the branch, or
+`base-freshness` reported the upstream as *rewritten since the last push* at the gates, the branch
+has been rewritten. Ask for that specific force push, naming remote commits replaced; on approval,
+push it with `git push --force-with-lease`, never a plain `--force`. Then, in the PR body (under
+*What*), and in a PR comment if the PR already exists, say:
 
 - that the branch was rebased, and onto what: `origin/<base>` at the new merge-base (short SHA),
   and, for a chain, that `<base>` is the long-lived parent, or the base it was retargeted to;
 - whether the rebase changed anything beyond the base moving (conflicts resolved, commits dropped
   or reworded). If it did, say where; the approval covered the earlier commits.
 
-Recompute *Changes* and *Evidence* against the new merge-base. A body written before the rebase
-describes a diff that no longer exists.
+**A branch left as it stands.** If the person said to skip the update and `base-freshness --as-is`
+reported it behind, say in the PR body how many commits behind `origin/<base>` it was, at the
+person's word.
+
+Either way, recompute *Changes* and *Evidence* against the new merge-base. A body written before
+the update describes a diff that no longer matches.
 
 ## Step 2: fill the template
 
@@ -118,7 +131,7 @@ before the team wants it. For each phase:
 - **Push the working branch** as a backup once the pre-push gates are green, only after approval for that exact push. Pushing a branch opens nothing.
 - **Write the body anyway, into the spec, not GitHub.** The phase's *As built* list carries what
   steps 1 and 2 would put in a PR: the deviations, the gate table, the tests and what they prove,
-  what wasn't checked, and any rebase onto `origin/<base>`.
+  what wasn't checked, and any merge from (or rebase onto) `origin/<base>`.
 - **Next:** if the spec has another phase, start it in the same turn with
   [implement-phase](../implement-phase/SKILL.md), on the same branch. If it has none, the change is
   done for now: say so, name the branch and its tip, and offer to open the PR. Opening it is the
@@ -141,8 +154,8 @@ fixing it is your job, not the reviewer's.
   phase, wait on them the way you wait on a background command (`gh pr checks <number> --watch`),
   up to the same bound.
 - **A red check:** read the failing job's log (`gh run view <run-id> --log-failed`), reproduce it
-  locally, and fix it on that phase's branch (rebase anything stacked above it with
-  `--update-refs`). Then re-run `run-local-gates`, push, and say in a PR comment what failed and
+  locally, and fix it on that phase's branch, then merge it up into each branch stacked
+  above it, bottom-up (under `branchModel.update: "rebase"`: rebase them with `--update-refs`). Then re-run `run-local-gates`, push, and say in a PR comment what failed and
   what fixed it. If no local gate caught it, add the missing gate to `gates.steps` so the next run does.
 - **A check you can't reproduce or fix after two tries** goes to the stuck-branch rule
   ([fresh-eyes-investigation](../fresh-eyes-investigation/SKILL.md)). It is not handed over as is.
@@ -155,7 +168,8 @@ fixing it is your job, not the reviewer's.
 - **Diffing against `main` in a repo that integrates on `develop`.** You'd describe every commit
   since the last release.
 - **Diffing against a stale ref.** A local `develop`, or an `origin/develop` not fetched since the
-  last rebase, puts other people's commits in your description, or hides the ones you rebased over.
+  last update, puts other people's commits in your description, or hides the ones you merged in.
+  So does a two-dot `git diff origin/<base>..HEAD` after a merge from the base: use three dots.
 - **"All tests pass"** without saying which ones ran, where, and on what tree.
 - **Hiding a judgment call in the diff.** If you decided something the spec didn't, it belongs
   under *Decisions needed*, or in an ADR.

@@ -31,8 +31,9 @@ the look behind it: "it's only called from here" when only one directory was sea
    Record the commit once, at the top, if every fact comes from the same one:
    `git rev-parse --short HEAD`. The base was confirmed fresh at Stage 0, so don't re-run the
    freshness gate here; research on the base it confirmed. On a long-lived branch
-   (`branchModel.style` `rebase`), `HEAD` ids change at every rebase, so cite code on the base at
-   the **merge-base**, and cite `HEAD` only for code this branch changed. If you don't have that
+   (`branchModel.style` `rebase`), `HEAD` moves at every update from the base (and its ids change
+   at every rebase), so cite code on the base at the **merge-base**, and cite `HEAD` only for code
+   this branch changed. If you don't have that
    merge-base to hand, `python <kit root>/scripts/base-freshness.py --merge-base-only` prints
    it and cannot stop this stage.
 5. **Back every negative claim with the search that proved it.** "Nothing else calls X" is only

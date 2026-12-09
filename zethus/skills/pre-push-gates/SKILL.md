@@ -1,6 +1,6 @@
 ---
 name: pre-push-gates
-description: Run every lint, build and test gate CI would run, locally on the working tree, before pushing — and report the result honestly, where a skipped gate is not a passed gate. Uses run-local-gates for a PASS/FAIL table to paste into the PR. Also holds the procedure for bringing a stale branch up to date yourself (rebase, resolve conflicts, re-run the gates), used at both freshness checkpoints. Use before any push, before opening or updating a PR, or when asked "is this ready".
+description: Run every lint, build and test gate CI would run, locally on the working tree, before pushing — and report the result honestly, where a skipped gate is not a passed gate. Uses run-local-gates for a PASS/FAIL table to paste into the PR. Also holds the procedure for bringing a stale branch up to date yourself (merge the base in, resolve conflicts, re-run the gates), used at both freshness checkpoints, and for working on it as it stands when the person says to skip that. Use before any push, before opening or updating a PR, or when asked "is this ready".
 ---
 
 # Pre-push gates
@@ -10,10 +10,11 @@ description: Run every lint, build and test gate CI would run, locally on the wo
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
 The push question names the branch, remote, commits going up and gate result; recommend
 **Push** when green, and offer **Hold**. One answer covers one push, including retries.
-Ask before rebasing a published branch; then ask separately before each force push, naming
-the remote commits it replaces. This overrides automatic push/rebase instructions below,
-including CI fixes, stack updates and `pr-later` backups. Follow
-[the approval procedure](../../docs/outbound-approval.md).
+Merging the base into the branch rewrites nothing, so it needs no ask of its own; the push after
+it is an ordinary push. Under `branchModel.update: "rebase"`, ask before rebasing a published
+branch, then ask separately before each force push, naming the remote commits it replaces. This
+overrides automatic push/rebase instructions below, including CI fixes, stack updates and
+`pr-later` backups. Follow [the approval procedure](../../docs/outbound-approval.md).
 
 CI's job is to show that a different machine agrees with yours. It shouldn't be where you first
 find out a gate is red. Every red found in CI after a push costs a round trip that a local run
@@ -33,15 +34,17 @@ red. The run that clears the push starts after the last edit, on the exact tree 
    Gates run on a stale base check a tree that won't be the one that merges, and the PR describes
    a diff against a base that has moved. Exit 1 (STALE) means bring the branch up to date
    **yourself**, now, with [the procedure below](#bring-a-stale-branch-up-to-date), then go on to
-   step 1. Stop for published-branch rebase approval; never hand the rebase work to the person. Exit 3 means the fetch
+   step 1: by default a merge from the base, with no approval but the push's; never hand that work
+   to the person. Exit 3 means the fetch
    failed and freshness is unknown, so don't treat the base as fresh: retry and diagnose it
    yourself ([when the fetch fails](#when-the-fetch-fails)). It is a stop only once what is left
    is something only the person can give, such as a credential or network access.
 
    **This is one of the change's two freshness checkpoints** — the other is Stage 0, when the
-   branch is created or rebased. The stages in between don't check, because staleness costs
-   nothing until a diff leaves the machine; that makes this run the one that catches a base which
-   moved while you were building, so don't skip it on the grounds that Stage 0 was green.
+   branch is created or brought up to date. The stages in between don't check, because staleness
+   costs nothing until a diff leaves the machine; that makes this run the one that catches a base
+   which moved while you were building. If the person said to skip the update for this task, run
+   it with `--as-is` instead ([work on it as it stands](#work-on-it-as-it-stands)).
 1. **See what will run:** `python <kit root>/scripts/run-local-gates.py --list`.
    Gates come from `gates.steps` in `.github/zethus.config.json`, or else from the repo's build
    files (`package.json`, `Makefile`, `pyproject.toml`, Gradle, Maven, .NET, Go, Cargo). **Compare
@@ -76,65 +79,88 @@ the branch, open no PR, and paste the table into the phase's *As built* list in 
 ## Bring a stale branch up to date
 
 Both freshness checkpoints use this: Stage 0 (Orient), before any work, and step 0 above, before
-the push. A stale base is never built on and never pushed, and catching the branch up is your job,
-not the person's ([why](../../docs/base-freshness-cadence.md#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)).
+the push. A stale base is not built on or pushed unless the person said to work on the branch as it
+stands ([below](#work-on-it-as-it-stands)), and catching the branch up is your job, not the
+person's ([why](../../docs/base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 `base-freshness` has just fetched, so `origin/<base>` is current. `<base>` is this branch's own
 base, the one the report names with its `why` line: the default base, or a long-lived parent from
-`branchModel.bases` ([per-branch bases](../../docs/per-branch-bases.md)). Two lines change the
-commands below, in every style:
+`branchModel.bases` ([per-branch bases](../../docs/per-branch-bases.md)).
 
-- **`onto`**: the base was rewritten since this branch forked from it, or the branch was retargeted
-  past a parent that merged away. Use the `git rebase --onto origin/<base> <commit>` it prints in
-  place of `git rebase origin/<base>`, so only this branch's own commits are replayed.
-- **`RETARGET`**: the parent has merged, so the base is now the next one up the chain. Rebase onto
-  that, retarget the PR to it (`gh pr edit --base <base>`; in `pr-later`, note it in the spec), and
-  offer once to remove the stale `branchModel.bases` entry.
-
-Before touching any published branch (every affected branch in a stack), ask for rebase approval,
-naming the remote tips and commits that would be rewritten. No answer means no rebase.
+**How is `branchModel.update`, in every style:** `"merge"` (the default, and what an install with no
+such key gets, whatever its `branchModel.style`) or `"rebase"`. A merge rewrites no history, so it
+needs no approval of its own and no force push; the push after it is an ordinary push.
 
 1. **Keep uncommitted work safe.** `git stash push --include-untracked`, and `git stash pop` after
-   the rebase. A pop that conflicts is resolved like any other conflict (step 3).
-2. **Rebase, by branch style:**
+   the update. A pop that conflicts is resolved like any other conflict (step 3).
+2. **Update, by `branchModel.update`:**
 
-   | Style | What you run |
-   |---|---|
-   | `branch-per-change`, one branch | `git rebase origin/<base>`. When replaying the commits one by one is the messier route (many commits each conflicting on the same lines), cut a fresh branch instead: keep the old tip (`git branch <branch>-pre-rebase`), `git switch -C <branch> origin/<base>`, and move the work across with `git cherry-pick <old merge-base>..<branch>-pre-rebase`. Delete the kept tip once step 6 is green |
-   | `branch-per-change`, a stack of phase branches | From the top of the stack, `git rebase --update-refs origin/<base>`, which moves every phase branch in one go |
-   | `rebase` | `git rebase origin/<base>` on the long-lived branch, with `--update-refs` if other branches are stacked on it |
-   | `pr-later` | `git rebase origin/<base>` on the working branch. There is no PR, so step 7's note goes in the spec's *As built* list |
+   | Update | Layout | What you run |
+   |---|---|---|
+   | `merge` (default) | one branch, any style | `git merge origin/<base>` on the branch: a merge commit. Nothing is rewritten |
+   | `merge` | a stack of phase branches | Bottom-up: on the lowest phase branch `git merge origin/<base>`; then on each branch above it, `git merge <the branch below>`, the one you just updated. Push them bottom-up afterwards, each with its own push approval |
+   | `rebase` | one branch | Ask first if it is published, naming the remote tips and commits that would be rewritten; no answer means no rebase. Then `git rebase origin/<base>`, or, when replaying commits one by one is the messier route, keep the old tip (`git branch <branch>-pre-rebase`), `git switch -C <branch> origin/<base>`, and `git cherry-pick <old merge-base>..<branch>-pre-rebase`; delete the kept tip once step 6 is green |
+   | `rebase` | a stack of phase branches | Ask first, naming every published branch in the stack. Then, from the top of the stack, `git rebase --update-refs origin/<base>`, which moves every phase branch in one go |
 
+   Two report lines change these commands:
+
+   - **`onto`**: the base was rewritten since this branch forked from it (someone rebased it), or
+     the branch was retargeted past a parent that merged away. Under `merge`, the merge brings the
+     base in as it is now: where only the old and new copies of the same commits differ, keep the
+     base's side. Under `rebase`, use the `git rebase --onto origin/<base> <commit>` it prints, so
+     only this branch's own commits are replayed.
+   - **`RETARGET`**: the parent has merged, so the base is now the next one up the chain. Update
+     from that, retarget the PR to it (`gh pr edit --base <base>`; in `pr-later`, note it in the
+     spec), and offer once to remove the stale `branchModel.bases` entry.
 3. **Resolve conflicts yourself, keeping both sides' intent.** For each conflicted file, read what
    the base changed (`git log -p <old merge-base>..origin/<base> -- <file>`) and what this change
-   does (its own commit, and the spec), then write the result that keeps both: the base's change
-   and this change's behaviour. `git add` it and `git rebase --continue`. Most conflicts are of this
-   kind: both sides edited nearby lines, or the base renamed or moved something the change touches.
+   does (its own commits, and the spec), then write the result that keeps both: the base's change
+   and this change's behaviour. `git add` it, then `git merge --continue` (`git rebase --continue`
+   under `rebase`). Most conflicts are of this kind: both sides edited nearby lines, or the base
+   renamed or moved something the change touches. A merge shows each conflict once, against the
+   whole branch, where a rebase can show the same one at every commit.
 4. **Stop only for a conflict you can't decide.** That is one where the base changed the very
    behaviour this change edits, in a way the two can't both keep, and neither the spec nor the diff
    says which wins. Then:
-   - Leave the rebase clean and resumable, never half-applied. Stay paused at that commit with
-     every other file in it resolved and staged and the undecided hunk's conflict markers intact,
-     so `git rebase --continue` finishes it once the person rules. Commit nothing partly resolved,
-     build nothing on the paused tree, and push nothing. If the tree has to be usable meanwhile,
-     `git rebase --abort` returns the branch exactly to where it was.
+   - Leave the merge clean and resumable, never half-applied. Stay paused with every other file
+     resolved and staged and the undecided hunk's conflict markers intact, so `git merge --continue`
+     (or `git rebase --continue`) finishes it once the person rules. Commit nothing partly
+     resolved, build nothing on the paused tree, and push nothing. If the tree has to be usable
+     meanwhile, `git merge --abort` (or `git rebase --abort`) returns the branch exactly to where it
+     was.
    - Ask with the question tool: the file and the hunk (its line range), what the base did (commit
      id and subject), what this change does there, why the spec and the diff don't settle it, and
-     your recommendation first. That is the stop-table row *a rebase conflict needs a decision*.
+     your recommendation first. That is the stop-table row *a merge or rebase conflict needs a
+     decision*.
 5. **Confirm:** re-run `python <kit root>/scripts/base-freshness.py`. It must report FRESH. This is
    the same checkpoint finishing, not a third one.
-6. **Re-run what the rebase made stale.** If work was already written (always at the pre-push
+6. **Re-run what the update made stale.** If work was already written (always at the pre-push
    checkpoint, and at Stage 0 when resuming a branch with commits of its own), run
-   `run-local-gates` again on the rebased tree: a green run from before the rebase cleared a tree
-   that no longer exists. Take diffs, research notes and the PR body against the new merge-base.
-7. **Ask for that specific force push, then push with a lease, and say it was rebased.** A branch that was already pushed has been
-   rewritten: push it (each branch of a stack) with `git push --force-with-lease`, never a plain
-   `--force`. The PR body says it was rebased, onto what, and which conflicts you resolved and how
-   ([zethus-pr-description](../zethus-pr-description/SKILL.md)).
+   `run-local-gates` again on the updated tree: a green run from before the update cleared a tree
+   that no longer exists. Take diffs, research notes and the PR body against the new merge-base,
+   which after a merge is the base's tip, so `git diff origin/<base>...HEAD` is still only this
+   change.
+7. **Push as usual, and say what came in.** After a merge the branch's history only grew, so the
+   push is a plain one, behind the ordinary push approval. The PR body says the base was merged in
+   and which conflicts you resolved and how ([zethus-pr-description](../zethus-pr-description/SKILL.md)).
+   Under `rebase`, a branch that was already pushed has been rewritten: ask for that specific force
+   push, push it (each branch of a stack) with `git push --force-with-lease`, never a plain
+   `--force`, and the PR body says it was rebased. In `pr-later` there is no PR: the note goes in
+   the spec's *As built* list, and the working branch is pushed only if it was pushed before.
 
 Then carry on where you were: at Stage 0, the next stage; here, step 1. A stale base stops the
-turn also for an approval wall, besides these two cases: exit 3 (the fetch failed, so there is nothing to rebase onto), and a
-conflict you can't decide (step 4). The number of commits behind, a conflict you can resolve, and a
-force-push of the branch you are working on require the approval walls above.
+turn in only two cases: exit 3 (the fetch failed, so there is nothing to update from), and a
+conflict you can't decide (step 4). Under `rebase`, its approval walls stop it too. The number of
+commits behind and a conflict you can resolve never do.
+
+## Work on it as it stands
+
+When the person says to skip the update for this task ("don't update the branch", "just do this
+quickly", "work on it as is"), do the work on the branch as it stands, at both checkpoints:
+`python <kit root>/scripts/base-freshness.py --as-is`. It prints one `AS IS` line with how many
+commits behind the branch is and exits 0. Say that line once and carry on. Their words are enough:
+no second question, no reason asked for, no config edit, and no refusal. It holds for that task;
+the next task checks as usual. The gates still run on the tree you push, and the PR body says the
+branch was left behind its base, by how many commits, at the person's word.
 
 ## Keep a chain of bases in sync
 
@@ -143,8 +169,8 @@ the integration branch ([per-branch bases](../../docs/per-branch-bases.md)). Eac
 fresh at its own branch's checkpoints:
 
 - **The child, against the parent's current tip.** That is the check above: the parent gaining
-  commits makes the child STALE, and the child is rebased onto `origin/<parent>` (with `--onto`
-  when the report prints an `onto` line, because the parent was rewritten).
+  commits makes the child STALE, and the child merges `origin/<parent>` in (under `rebase`, rebases
+  onto it, with `--onto` when the report prints an `onto` line, because the parent was rewritten).
 - **The parent, against the integration branch,** when the parent is the branch being worked on.
 - **A `parent` line at the child's checkpoint** means the parent is behind its own base. It doesn't
   gate the child, and you don't sync the parent from the child's session unasked: it is a branch
@@ -152,16 +178,14 @@ fresh at its own branch's checkpoints:
   body, and offer once, with the question tool, to sync it now. Keep working on the child while the
   question is open.
 
-Syncing a parent, when it is worked on or the person says to:
-
-| The parent is | Sync it with | Then each child |
-|---|---|---|
-| Shared: other people's branches are built on it, or it has an open PR under review | `git merge origin/<its base>` on the parent, then a plain push. Nothing is rewritten | Is behind its parent at its next checkpoint, and rebases onto `origin/<parent>` as usual |
-| Only yours | `git rebase --update-refs origin/<its base>` from the top of the children checked out here, then `git push --force-with-lease` for each branch | Already moved by `--update-refs` if checked out here; otherwise its next checkpoint prints `onto` and it rebases with `--onto` |
-
-Merging the base up into a shared parent is the exception to rebasing a stale branch: it is how
-the parent stays fresh without rewriting a branch other people hold. The gates run on the parent
-after either kind of sync, as after any rebase.
+Syncing a parent, when it is worked on or the person says to, is the same update as any branch:
+`git merge origin/<its base>` on the parent, then a plain push. Nothing is rewritten, so branches
+other people built on it are safe, and each child is behind its parent at its next checkpoint and
+merges it in as usual. Under `rebase`, and only for a parent that is yours alone:
+`git rebase --update-refs origin/<its base>` from the top of the children checked out here, then
+`git push --force-with-lease` for each branch, after the approvals above; a child not checked out
+here prints `onto` at its next checkpoint and rebases with `--onto`. The gates run on the parent
+after either kind of sync.
 
 ## When the fetch fails
 

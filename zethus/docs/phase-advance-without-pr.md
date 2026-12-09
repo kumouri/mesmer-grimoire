@@ -24,7 +24,9 @@ but Zethus opens no PR, draft or otherwise, until the person says to. The defaul
 Every push, including a backup or CI fix, and every PR creation now waits for its own
 question-tool approval. A published-branch rebase waits for approval before rewriting;
 each subsequent force push waits for a separate explicit approval naming remote commits
-replaced. These walls supersede automatic rebase/push instructions in this record.
+replaced. These walls supersede automatic rebase/push instructions in this record. Since
+2026-12-09 a moved base is merged in, not rebased onto, unless `branchModel.update` is `"rebase"`
+([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 Phase advancement still follows the approved push and PR; `pr-later` retains its local
 committed-and-green advance condition. See [the procedure](outbound-approval.md).
 
@@ -54,7 +56,7 @@ give the evidence the next phase needs: the previous one builds, passes and is r
 | Push | Required: the PR needs it | Required: the PR needs it | Allowed and preferred, after the pre-push gates, as a backup of finished work. The next phase doesn't wait on it |
 | PR | One per phase, stacked | One, open against `<base>` | None until the person says to open it |
 | Stage 7 exit | PR opened, not merged | The same | Branch pushed (or the reason it wasn't), PR body drafted in the spec, **no PR opened** |
-| `<base>` moves (freshness STALE) | `git rebase --update-refs origin/<base>` from the top of the stack | `git rebase origin/<base>` | `git rebase origin/<base>`; push with `--force-with-lease` if the branch was pushed; note the rebase in the spec's *As built* list, since there's no PR body to say it in |
+| `<base>` moves (freshness STALE) | A merge bottom-up (`update: "rebase"`: `git rebase --update-refs origin/<base>` from the top of the stack) | `git merge origin/<base>` (`update: "rebase"`: `git rebase origin/<base>`) | `git merge origin/<base>`, a plain push if the branch was pushed; note the merge in the spec's *As built* list, since there's no PR body to say it in (`update: "rebase"`: rebase, and push with `--force-with-lease`) |
 
 Every other rule is unchanged: sign-off before code, Phase 0 first, one phase at a time, every
 local gate green before a phase is committed as done and again before any push, and the base checked
@@ -91,7 +93,7 @@ The spec's status names each non-empty group: `PARTIAL(on branch: phases 0–1; 
 Once the PR is open, it returns to the usual form, `PARTIAL(merged: …; in review: …)`.
 
 Each phase's *As built* list carries what a PR would otherwise hold: the deviations, the gate table
-from `run-local-gates`, and any rebase onto `origin/<base>`. So the PR body is ready to assemble the
+from `run-local-gates`, and any merge from (or rebase onto) `origin/<base>`. So the PR body is ready to assemble the
 moment it is wanted.
 
 ### When the PR is eventually opened
@@ -99,7 +101,7 @@ moment it is wanted.
 Opening it is the person's call: they say so, or they change `branchModel.style`. Zethus never
 opens it on its own judgement in this style. Then:
 
-1. Run Stage 6 on the tip of the working branch: `base-freshness` (rebasing if STALE) and
+1. Run Stage 6 on the tip of the working branch: `base-freshness` (updating if STALE) and
    `run-local-gates` on the exact tree being pushed.
 2. Push, and open **one** PR against `<base>` covering every phase committed so far, with
    [zethus-pr-description](../skills/zethus-pr-description/SKILL.md). The body lists each phase,

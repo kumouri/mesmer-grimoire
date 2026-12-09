@@ -16,7 +16,9 @@ Nothing in it is specific to one organization.
 
 Every push and PR creation waits for its own question-tool approval. Force pushes
 (including leases) require explicit approval naming the remote commits replaced;
-rebasing a published branch requires approval before rewriting. These walls override
+rebasing a published branch (under `branchModel.update: "rebase"`) requires approval before
+rewriting. Merging the base into the branch rewrites nothing, so it needs no approval of its own.
+These walls override
 the keep-going rules, including CI fixes and `pr-later` backups. See the
 [approval procedure, hook protocol and reinstall notes](docs/outbound-approval.md).
 
@@ -67,9 +69,9 @@ It doesn't stop between stages. When one stage's exit condition is met, it start
 same turn, and every stage's skill names that next action. That includes the step after sign-off,
 where recording the ADRs and checking those doc edits finish Stage 2 and Phase 0 starts. It ends a
 turn only at a listed stop: an approval wall (sign-off, a decision, a merge), a question it can't
-answer with a citation, a failed fetch or a rebase conflict it can't decide, a failure it couldn't
-resolve, a refusal, a question answered, or the goal complete. A stale base is rebased by the
-agent, after approval if published. Nor is any job it can do with its own tools: it runs,
+answer with a citation, a failed fetch or a merge conflict it can't decide, a failure it couldn't
+resolve, a refusal, a question answered, or the goal complete. A stale base is brought up to date
+by the agent, by merging the base in, or left as it stands when you say so. Nor is any job it can do with its own tools: it runs,
 installs, regenerates and fixes those itself, red CI on its own PR included, and stops for you only
 at what only you can give, named exactly ([do the work yourself](docs/do-the-work-yourself.md)). A finished phase, a commit or a green gate is progress, not a stop: it keeps
 going through everything it can do, gathers every wall it reached and presents them together, and
@@ -238,7 +240,7 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`skills/fresh-eyes-investigation`](skills/fresh-eyes-investigation/SKILL.md) | `.github/skills/` | Artifact plus one line of intent in; ranked leads out, each established or conjecture. Never a diagnosis; an empty list is valid. |
 | [`skills/implement-phase`](skills/implement-phase/SKILL.md) | `.github/skills/` | One phase per branch, stacked on the previous phase's (or per commit series, in `rebase` and `pr-later` style), Phase -1 first when the base already fails a gate, then Phase 0; the next phase starts once this one is pushed, not merged (in `pr-later`, once it is committed with green gates, with no PR). Logging goes in with the code, in every phase. Stay inside the phase; classify anything unplanned; keep an *As built* list. |
 | [`skills/test-plan`](skills/test-plan/SKILL.md) | `.github/skills/` | Per-phase tests covering the change, the failure path, the refusal, and what must not change, plus a mutation check. |
-| [`skills/pre-push-gates`](skills/pre-push-gates/SKILL.md) | `.github/skills/` | Every CI gate run locally, on the working tree, before a push. A skip is not a pass. Also how the agent brings a stale branch up to date itself, at either freshness checkpoint. |
+| [`skills/pre-push-gates`](skills/pre-push-gates/SKILL.md) | `.github/skills/` | Every CI gate run locally, on the working tree, before a push. A skip is not a pass. Also how the agent brings a stale branch up to date itself (a merge from the base, by default), at either freshness checkpoint, and how it works on the branch as it stands when you say to skip that. |
 | [`skills/zethus-pr-description`](skills/zethus-pr-description/SKILL.md) | `.github/skills/` | An evidence-first PR body diffed against the real integration branch, including *What was not checked*. |
 | [`skills/docs-sync-check`](skills/docs-sync-check/SKILL.md) | `.github/skills/` | Fix the docs that describe the changed code in the same PR, in place. Leave every other doc alone. |
 | [`templates/spec-full.md`](templates/spec-full.md) · [`spec-minimum.md`](templates/spec-minimum.md) | `.github/zethus/templates/` | Both spec shapes. The minimum spec's headings are a strict subset of the full spec's, so promoting one only adds sections. A test enforces this. |
@@ -247,7 +249,7 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`scripts/run-local-gates.py`](scripts/run-local-gates.py) | `.github/zethus/scripts/` | Discovers and runs lint/build/test, then prints a PASS/FAIL/SKIP table and an explicit verdict. Prefers a repo's `mvnw`/`gradlew` wrapper; on Windows a bare `mvn` or `./mvnw` resolves to `mvn.cmd`/`mvnw.cmd` through `PATHEXT`. Exit codes: `0` full green · `1` red · `3` green but incomplete · `4` green except a gate the signed-off spec lets stay red (`push-red`) · `2` nothing to run. |
 | [`scripts/gate-remediation-check.py`](scripts/gate-remediation-check.py) | `.github/zethus/scripts/` | Checks a spec's **Gate remediation** section: present (`None — …` counts), not `None` beside a phase that reads like gate remediation, rulings readable, none `PENDING` once the spec is signed off. Also its **Pre-existing gate failures** section (Phase -1): present in a draft, each row `fix` or `ask`, each `ask` with a Gate remediation row for `Phase -1`, a Phase -1 row when there is anything to fix. [`scripts/_gate_rulings.py`](scripts/_gate_rulings.py) is the parser `run-local-gates` shares. Exit `1` on problems. |
 | [`scripts/baseline-gates.py`](scripts/baseline-gates.py) | `.github/zethus/scripts/` | [Phase -1](docs/phase-minus-one.md). `survey`: runs every gate `run-local-gates` would, on a tree with no tracked changes, and records each failure's gate, file and rule (checkstyle, ruff, flake8, ESLint, javac and `git diff --check` shapes; a failure it can't place is kept as one row). All green prints one line. The record is `baseline-gates.json` in a `zethus` folder of the worktree's git directory, never committed. `scope`: fails if Phase -1 changed a file no finding names (beyond the spec and `--also`), or a layout-only file beyond whitespace. Logs to `~/.copilot/zethus/logs/baseline-gates.log`. Exit codes: `0` green or in scope · `1` red base or out of scope · `2` usage error (tracked changes, no gates, no record) · `3` survey incomplete. |
-| [`scripts/base-freshness.py`](scripts/base-freshness.py) | `.github/zethus/scripts/` | Fetches, picks the branch's base (`branchModel.bases`, else `branchModel.base`; [Per-branch bases](#per-branch-bases)), counts the commits in `HEAD..origin/<base>`, and reports STALE if there are more than `branchModel.maxBehind`, saying what the agent does next: it rebases the branch itself before any other work ([how](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). Prints the merge-base to diff against, and whether the branch was rewritten since its last push. The agent runs it at **two** points: Stage 0 (Orient) and immediately before the push (`pre-push-gates`) — see [Branch models](#branch-models). `--merge-base-only` prints the merge-base alone and always exits 0, for a stage that needs a diff base and must not be stopped; `--base-for <branch>` prints the base a branch gets, and also never gates. It logs which base it chose and why to `~/.copilot/zethus/logs/base-freshness.log`. Exit codes: `0` fresh · `1` stale, the agent rebases first · `2` usage error · `3` no answer (the fetch failed), which is a stop. |
+| [`scripts/base-freshness.py`](scripts/base-freshness.py) | `.github/zethus/scripts/` | Fetches, picks the branch's base (`branchModel.bases`, else `branchModel.base`; [Per-branch bases](#per-branch-bases)), counts the commits in `HEAD..origin/<base>`, and reports STALE if there are more than `branchModel.maxBehind`, saying what the agent does next: it brings the branch up to date itself before any other work, by merging `origin/<base>` in unless `branchModel.update` is `"rebase"` ([how](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). `--as-is`, when you said to skip the update, says in one line how far behind the branch is and exits 0. Prints the merge-base to diff against, and whether the branch was rewritten since its last push. The agent runs it at **two** points: Stage 0 (Orient) and immediately before the push (`pre-push-gates`) — see [Branch models](#branch-models). `--merge-base-only` prints the merge-base alone and always exits 0, for a stage that needs a diff base and must not be stopped; `--base-for <branch>` prints the base a branch gets, and also never gates. It logs which base it chose and why to `~/.copilot/zethus/logs/base-freshness.log`. Exit codes: `0` fresh, or `--as-is` · `1` stale, the agent brings the branch up to date first · `2` usage error · `3` no answer (the fetch failed), which is a stop. |
 | [`scripts/new-adr.py`](scripts/new-adr.py) | `.github/zethus/scripts/` | Creates `docs/adr/YYYY-MM-DD-slug.md` and adds its row to the ADR index. Ids are keyed by date, so parallel branches never collide. *Deciders* is the person `identity.py` resolves unless `--deciders` names someone else; with no one to name, or a placeholder, it writes nothing and exits 2. Optional `--question-class`, `--option`, `--spec`, `--config-key` and `--config-value` record which question the ADR answered, with what, in which spec or ticket, and which config key it maps to; with Mnemosyne installed they let the same answer in three ADRs across two specs surface as one "promote to standard?" question ([how](../mnemosyne/README.md#standards-the-same-answer-in-different-work)). |
 | [`scripts/new-spec.py`](scripts/new-spec.py) | `.github/zethus/scripts/` | `new-spec.py full\|minimum "Title"` creates `docs/specs/<slug>.md` as `DRAFT`, with *Owner* and *Requested by* resolved the same way (`--owner`, `--requester` to name others). |
 | [`scripts/identity.py`](scripts/identity.py) | `.github/zethus/scripts/` | Says who Zethus works for: config `identity.*` (most personal config first), then `git config user.name`, then `gh api user`, tried only when the others gave nothing. Logs each step and the winning source, never the values, to `~/.copilot/zethus/logs/identity.log`. `--save --name` stores the answer the person gave. [`scripts/_identity.py`](scripts/_identity.py) is the resolver the other scripts and the hook share. Exit codes: `0` resolved or saved · `1` not resolved, ask the person · `2` usage error. |
@@ -637,8 +639,9 @@ The keys are the same in every location.
 |---|---|---|
 | `branchModel.base` | agent, `zethus-pr-description`, `docs-sync-check`, `base-freshness` | The default base: the integration branch. Default: `develop` if it exists, else the default branch. |
 | `branchModel.bases` | agent, `base-freshness`, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | Branch name or glob → that branch's base, e.g. `{"epic/search": "develop", "search/*": "epic/search"}`. An exact name beats a glob, the glob with the most literal characters beats the rest, and a tie is an error. A base from the map has its own base, up to `branchModel.base`. Unset or `{}`: every branch's base is `branchModel.base`, as before. See [Per-branch bases](#per-branch-bases). |
-| `branchModel.style` | agent, `implement-phase`, `zethus-pr-description`, `base-freshness` | `"branch-per-change"` (default): a new branch per change, cut from the freshly fetched base, one branch and PR per phase, each phase stacked on the previous one's pushed branch. `"rebase"`: one long-lived branch kept rebased onto the base; phases are commit series on it, every diff is taken against the merge-base with `origin/<base>`, and the PR body says when the branch was rebased. `"pr-later"`: one working branch like `rebase`, but the next phase starts once the previous one is committed with green gates, the branch is pushed as a backup, and no PR opens until you say so. See [Branch models](#branch-models). |
-| `branchModel.maxBehind` | `base-freshness`, agent, `pre-push-gates` | How many commits the branch may be behind `origin/<base>` before a freshness checkpoint (Stage 0, and the pre-push gates) rebases it before continuing. Default `0`: any commit behind means the agent rebases first. |
+| `branchModel.style` | agent, `implement-phase`, `zethus-pr-description`, `base-freshness` | `"branch-per-change"` (default): a new branch per change, cut from the freshly fetched base, one branch and PR per phase, each phase stacked on the previous one's pushed branch. `"rebase"`: one long-lived branch kept up to date with the base (the name is historical: it merges like every style unless `branchModel.update` says `"rebase"`); phases are commit series on it, every diff is taken against the merge-base with `origin/<base>`, and the PR body says when the base came in. `"pr-later"`: one working branch like `rebase`, but the next phase starts once the previous one is committed with green gates, the branch is pushed as a backup, and no PR opens until you say so. See [Branch models](#branch-models). |
+| `branchModel.update` | `base-freshness`, agent, `pre-push-gates`, `zethus-pr-description`, approval hook | How a stale branch is brought up to date, in every style: `"merge"` (default) merges `origin/<base>` into it, a merge commit, so nothing is rewritten, no force push is needed, and the only approval is the push's; `"rebase"` rebases it, asking first for a published branch and again for the force push. An install with no such key merges, whatever its `branchModel.style`. See [Branch models](#branch-models). |
+| `branchModel.maxBehind` | `base-freshness`, agent, `pre-push-gates` | How many commits the branch may be behind `origin/<base>` before a freshness checkpoint (Stage 0, and the pre-push gates) brings it up to date before continuing. Default `0`: any commit behind means the agent updates it first. |
 | `gates.steps[]` | `run-local-gates` | Ordered `{name, command, exitCode?}`. `command` is a string or an argv list; there's no shell. |
 | `gates.lint` / `.build` / `.test` / `.mandatedChecks[]` | `run-local-gates` | Amphion's gate keys, read when `gates.steps` is absent. A mandated check with only a prose `expect` shows as **MANUAL** (not checked). |
 | `spec.dir`, `spec.templates.{full,minimum}` | `new-spec` | Default `docs/specs`, and the kit's templates. |
@@ -675,18 +678,22 @@ Credentials are never config: `JENKINS_USER` and `JENKINS_API_TOKEN` stay in the
 
 ### Branch models
 
-Zethus assumes nothing about how long a branch lives. It insists only that the base is fresh.
+Zethus assumes nothing about how long a branch lives. It keeps the base fresh unless you say to
+work on the branch as it stands. The style lays out branches and PRs; how a stale branch is
+brought up to date is a separate key, `branchModel.update`, the same in every style: a merge from
+the base by default.
 
 | | `branch-per-change` (default) | `rebase` | `pr-later` |
 |---|---|---|---|
-| Branches | A new one per change, cut from `origin/<base>` | One long-lived branch, rebased onto `origin/<base>` every few days | One working branch, rebased onto `origin/<base>` like `rebase` |
+| Branches | A new one per change, cut from `origin/<base>` | One long-lived branch, kept up to date with `origin/<base>` (the style's name is historical) | One working branch, kept up to date like `rebase` |
 | Phases | One branch and one PR each, Phase 0 first; each branch stacked on the previous phase's, its PR targeting that branch | One commit series each, on the same branch, Phase 0 first, pushed to the same PR | One commit series each, on the same branch, Phase 0 first; no PR |
 | Next phase starts | Once the previous phase is committed, green on the gates and pushed. Its PR need not be merged | The same | Once the previous phase is committed with green gates. No PR and no merge needed; pushing is a backup, not a gate |
 | PR | One per phase | One per feature | None until you say to open one; then one per feature, as in `rebase` |
 | Spec says | `in review (PR #n)`, then `merged (PR #n)` | The same | `on branch (<sha>)` once pushed, `committed (<sha>)` while local; `in review` only once the PR opens |
 | Diff base | `origin/<base>...HEAD`; for a stacked phase, `origin/<previous-phase>...HEAD` | The merge-base with the freshly fetched `origin/<base>`, never a local ref | The same as `rebase` |
 | Merging | A person merges the stack bottom-up, when their process allows; GitHub retargets the next PR to `<base>` | A person merges the one PR, when the feature is done | The same as `rebase`, once the PR exists |
-| After a rebase | Ask before a published-stack rebase; after gates, ask separately before each force push with `--force-with-lease` | Ask before each force push with `--force-with-lease`; the PR body names the new base | Ask before each force push with `--force-with-lease` if published; the spec's *As built* list names the new base |
+| Base moved (`update: "merge"`, default) | Merge it in bottom-up, each phase branch merging the one below; plain pushes, each with its push approval | `git merge origin/<base>`; a plain push; the PR body says the base came in | The same; the spec's *As built* list says the base came in |
+| Base moved (`update: "rebase"`) | Ask before a published-stack rebase; after gates, ask separately before each force push with `--force-with-lease` | Ask before each force push with `--force-with-lease`; the PR body names the new base | Ask before each force push with `--force-with-lease` if published; the spec's *As built* list names the new base |
 
 No style waits for a merge to start the next phase. See
 [the next phase starts on push](docs/phase-advance-on-push.md) for why, and for a stack whose lower
@@ -697,8 +704,8 @@ the PR is finally opened.
 
 In every style, the agent runs `base-freshness.py` at **exactly two** points per change:
 
-1. **Stage 0 · Orient** — before any work, so the branch is cut from, or rebased onto, a base just
-   confirmed current;
+1. **Stage 0 · Orient** — before any work, so the branch is cut from, or brought up to date with, a
+   base just confirmed current;
 2. **`pre-push-gates`** — immediately before the push and the PR, so the gates, the diff and the PR
    body are against the base as it stands now.
 
@@ -712,17 +719,24 @@ diff against gets it from `--merge-base-only`, which prints that one line and al
 Raise `branchModel.maxBehind` only as a recorded decision; the default of `0` means any commit
 behind is caught at the checkpoint.
 
-When a checkpoint finds the branch stale, the agent asks before rewriting published branches, then
-rebases onto `origin/<base>` (`--update-refs` for a stack), resolves conflicts keeping both sides'
-intent, re-runs the check and the gates, and asks separately for the exact force push with
-`--force-with-lease`, saying so in the PR. Besides approval walls, it stops when the fetch still fails after it has retried and diagnosed
-it (naming the credential or access it needs), or when a conflict needs a decision the
-spec and the diff can't make; it then names the hunk and why, with the rebase paused cleanly or
-aborted ([the steps](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date),
-[the decision](docs/base-freshness-cadence.md#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)).
+When a checkpoint finds the branch stale, the agent merges `origin/<base>` into it (a stack
+bottom-up, each phase branch merging the one below), resolves conflicts in the merge keeping both
+sides' intent, re-runs the check and the gates, and pushes as usual. Nothing is rewritten, so
+there is no force push, and the only approval is the push's. It stops only when the fetch still
+fails after it has retried and diagnosed it (naming the credential or access it needs), or when a
+conflict needs a decision the spec and the diff can't make; it then names the hunk and why, with
+the merge paused cleanly or aborted ([the steps](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date),
+[the decision](docs/base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
+To rebase instead, set `branchModel.update` to `"rebase"`: the agent then asks before rewriting a
+published branch, and again for the exact `--force-with-lease` push, and says so in the PR.
+
+**Skipping the update.** Say so ("don't update the branch", "just do this quickly", "work on it as
+is") and the agent works on the branch as it stands, at both checkpoints, for that task: it says in
+one line how many commits behind the branch is and carries on. It asks nothing back, and no config
+changes.
 
 ```json
-{ "branchModel": { "base": "develop", "style": "rebase", "maxBehind": 0 } }
+{ "branchModel": { "base": "develop", "style": "rebase", "update": "merge", "maxBehind": 0 } }
 ```
 
 ### Per-branch bases
@@ -748,15 +762,17 @@ used `<base>` uses the branch's own:
   `epic/search` against `origin/develop` when it is the branch being worked on. Still two
   checkpoints per change. A child's check also reports, without gating, when its parent is behind
   the parent's own base.
-- **The parent moves.** New commits on the parent make the child STALE; it is rebased onto
-  `origin/epic/search`. If the parent was rebased and force-pushed, the report prints an `onto`
-  line, `git rebase --onto origin/epic/search <fork point>`, so the parent's old commits don't come
-  back.
+- **The parent moves.** New commits on the parent make the child STALE; it merges
+  `origin/epic/search` in. If someone rebased and force-pushed the parent, the report prints an
+  `onto` line: the merge brings the rewritten parent in as it is now. Under `branchModel.update:
+  "rebase"`, that line is `git rebase --onto origin/epic/search <fork point>`, so the parent's old
+  commits don't come back.
 - **The parent merges.** Once `epic/search` has merged into `develop` with a merge commit, or is
   deleted from the remote, the report prints `RETARGET`: the child's base is now `develop`, its PR
   is retargeted there, and the map entry can go.
-- **Keeping the parent in sync.** A shared parent takes the integration branch by merge, so nobody's
-  branch is rewritten; one only you build on can be rebased with `--update-refs`
+- **Keeping the parent in sync.** The parent takes the integration branch by merge, so nobody's
+  branch is rewritten; under `branchModel.update: "rebase"`, one only you build on can be rebased
+  with `--update-refs`
   ([how](skills/pre-push-gates/SKILL.md#keep-a-chain-of-bases-in-sync)).
 - **PRs and stacks.** A branch's PR targets its base; a stacked phase still targets the previous
   phase's branch, and a `pr-later` branch's one PR targets its base when it opens.
@@ -900,7 +916,7 @@ the OAuth2/OIDC auth-replacement phase itself.
 the same design where they overlap, rather than duplicating it:
 
 - **One config vocabulary.** The keys that exist in both (`gates.*`, `branchModel.base`) mean
-  the same thing. `branchModel.bases`, `branchModel.style` and `branchModel.maxBehind` are Zethus's
+  the same thing. `branchModel.bases`, `branchModel.style`, `branchModel.update` and `branchModel.maxBehind` are Zethus's
   own; Amphion ignores them. When no Zethus config is found in the repo, the scripts read
   `.claude/amphion.config.json`, so a repo using both answers each question once.
 - **Different stages.** Amphion covers what happens *after* the decisions: loading decided

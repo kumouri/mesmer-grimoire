@@ -8,9 +8,10 @@ description: Implement exactly one phase of a signed-off spec on its own branch 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
-Ask before rebasing a published branch; then ask separately before each force push, naming
-the remote commits it replaces. This overrides automatic push/rebase instructions below,
-including CI fixes, stack updates and `pr-later` backups. Follow
+Merging the base into the branch rewrites nothing and needs no ask of its own. Under
+`branchModel.update: "rebase"`, ask before rebasing a published branch, then ask separately before
+each force push, naming the remote commits it replaces. This overrides automatic push/rebase
+instructions below, including CI fixes, stack updates and `pr-later` backups. Follow
 [the approval procedure](../../docs/outbound-approval.md).
 
 Implementation is where a plan quietly turns into something else. The spec said one thing, the
@@ -34,17 +35,19 @@ procedure keeps each phase small and keeps its deviations visible.
   fetched base instead: `git fetch` first, then branch from `origin/<base>`, where `<base>` is
   this branch's own base (`base-freshness.py --base-for <branch>` prints it, without gating; a
   child of a long-lived branch gets that branch, [per-branch bases](../../docs/per-branch-bases.md)). If
-  you're on the branch Stage 0 just cut or rebased, it already sits on a base fetched and confirmed
+  you're on the branch Stage 0 just cut or brought up to date, it already sits on a base fetched and confirmed
   minutes ago, so check that it's the branch you expect and don't fetch again. If
   `branchModel.style` is `rebase`, you're instead on the one long-lived branch, and this phase is
   the next commit series on it, pushed to the same PR (below). If it is `pr-later`, you're on the
   one working branch, and this phase is the next commit series on it, with no PR.
-- The base was confirmed fresh when the branch was created or rebased (Stage 0). **Don't re-run
+- The base was confirmed fresh when the branch was created or brought up to date (Stage 0). **Don't re-run
   the freshness gate to start a phase** — it runs twice per change, at Stage 0 and again before
   the push ([pre-push-gates](../pre-push-gates/SKILL.md)), which is where a base that moved while
-  you were building gets caught. Either checkpoint that finds the branch stale rebases it then and
-  there, by you, not the person
-  ([how](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)).
+  you were building gets caught. Either checkpoint that finds the branch stale brings it up to
+  date then and there, by you, not the person: a merge from the base, by default
+  ([how](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), or, when the person said to
+  skip that, `--as-is` and one line saying how far behind it is
+  ([as it stands](../pre-push-gates/SKILL.md#work-on-it-as-it-stands)).
 
 ## Procedure
 
@@ -88,8 +91,8 @@ procedure keeps each phase small and keeps its deviations visible.
    mark the phase `on branch (<short sha>)` once it is pushed, or `committed (<short sha>)` while
    it is only local, never `in review` or `merged`. The status reads
    `PARTIAL(on branch: phases 0–1; committed: phase 2)`, leaving out an empty group. With no PR to
-   hold it, the **As built** list also carries this phase's gate table and any rebase onto
-   `origin/<base>`, so the PR body is ready when the person asks for it
+   hold it, the **As built** list also carries this phase's gate table and any merge from (or
+   rebase onto) `origin/<base>`, so the PR body is ready when the person asks for it
    ([when the PR opens](../../docs/phase-advance-without-pr.md#when-the-pr-is-eventually-opened)).
 7. **Code in progress doesn't hold work that doesn't run it.** A deployed run, a remote job or a
    long-running task starts as soon as this phase's pending change doesn't touch what it runs.
@@ -180,7 +183,8 @@ the one that counts. Next: that verify step.
 If the classification table in step 4 is too coarse for the situation, Amphion's `flag-or-fix`
 skill is the fuller decision framework. If a previous session or delegate died partway through,
 Amphion's `resume-interrupted-phase` rebuilds progress from git rather than from anyone's summary.
-If `git status` says a rebase is in progress, a checkpoint paused it at a conflict that needed the
-person's ruling: apply the ruling and `git rebase --continue`, then re-run the gates
+If `git status` says a merge (or a rebase) is in progress, a checkpoint paused it at a conflict
+that needed the person's ruling: apply the ruling and `git merge --continue` (`git rebase
+--continue`), then re-run the gates
 ([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), steps 4 to 6).
 Both come from the same author and install alongside this kit. See the Zethus README.

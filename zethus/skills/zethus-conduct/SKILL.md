@@ -11,9 +11,10 @@ rest: the examples, formats and edge cases that would otherwise push it toward C
 disagree, the agent file wins, and the disagreement is a bug to fix
 ([why the file has a budget](../../docs/agent-file-budget.md)).
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
-Ask before rebasing a published branch; then ask separately before each force push, naming
-the remote commits it replaces. This overrides automatic push/rebase instructions below,
-including CI fixes, stack updates and `pr-later` backups. Follow
+Merging the base into the branch rewrites nothing and needs no ask of its own. Under
+`branchModel.update: "rebase"`, ask before rebasing a published branch, then ask separately before
+each force push, naming the remote commits it replaces. This overrides automatic push/rebase
+instructions below, including CI fixes, stack updates and `pr-later` backups. Follow
 [the approval procedure](../../docs/outbound-approval.md).
 
 ## Hand off to the next stage
@@ -195,21 +196,28 @@ Other header examples: `Stage 2 · Spec — step 4 of 4: waiting for sign-off`.
 
 ## Branch model
 
-`branchModel.style` in config picks one of three. Absent, it is `branch-per-change`.
+`branchModel.style` in config picks one of three. Absent, it is `branch-per-change`. It lays out
+branches and PRs only: how a stale branch is brought up to date is `branchModel.update`, `merge`
+(default) or `rebase`, the same in every style.
 
 **`branch-per-change`** (default). A new branch per change, cut from its freshly fetched base; each
 phase on its own branch and PR. Phases are stacked: phase N+1 branches from phase N's pushed
 branch, and its PR targets phase N's branch, so it shows that phase alone. The next phase starts
 once the previous one is pushed, not merged. A person merges the stack bottom-up whenever their
 process allows; GitHub retargets the next PR to `<base>` when the merged branch is deleted. If
-`<base>` moves, rebase the whole stack from its top with `git rebase --update-refs origin/<base>`
-and push each branch with `--force-with-lease`. The squash-merge case is in
+`<base>` moves, merge it into the stack bottom-up: `git merge origin/<base>` on the lowest phase
+branch, then each branch above merges the one below it, and each is pushed as usual, with nothing
+rewritten. Under `branchModel.update: "rebase"`, rebase the whole stack from its top with
+`git rebase --update-refs origin/<base>` instead, and push each branch with `--force-with-lease`
+after its own force-push approval. The squash-merge case is in
 [the decision](../../docs/phase-advance-on-push.md).
 
-**`rebase`**. One long-lived branch, kept rebased onto `origin/<base>`. It changes three things:
+**`rebase`**. One long-lived branch, kept up to date with `origin/<base>`. The name is historical:
+like every style it is brought up to date by merging the base in, unless `branchModel.update` is
+`"rebase"`. It changes three things:
 
 - **Stage 0** checks out that branch instead of cutting a new one. If `base-freshness` says it is
-  stale, rebase it yourself before any other work.
+  stale, merge `origin/<base>` in yourself before any other work.
 - **Every diff, research note and PR body is taken against the merge-base** with the freshly
   fetched `origin/<base>`, which `base-freshness` prints at Stage 0 and again at Stage 6
   (`--merge-base-only` prints it in between, without gating), never against a local `<base>`.
@@ -217,7 +225,8 @@ and push each branch with `--force-with-lease`. The squash-merge case is in
 - **Phases are commit series on the same branch, not branches.** Phase 0 first; each phase is one
   contiguous series of commits whose subjects name the phase, and a phase starts only once the one
   before it is committed, green on the gates, and pushed to the PR. After the PR opens, go back to
-  stage 3 on the same branch and push the next phase to that PR. A push after a rebase uses
+  stage 3 on the same branch and push the next phase to that PR. The PR body says when the base
+  was merged in; under `branchModel.update: "rebase"`, a push after a rebase uses
   `--force-with-lease`, and the PR body says it was rebased (see
   [zethus-pr-description](../zethus-pr-description/SKILL.md)).
 

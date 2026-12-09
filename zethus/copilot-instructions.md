@@ -38,7 +38,7 @@ or ask. Never guess one.
   hold), after doing everything up to it, and name that one thing
   ([why](docs/do-the-work-yourself.md)).
 - End a turn only to wait on the person (sign-off, a decision, an answer), on a blocker you can't
-  clear, on a command the person moved to the background, or because the work is done. A stale base is not one of those: you rebase it yourself, after approval if published. Whenever you end one, its last lines say where you
+  clear, on a command the person moved to the background, or because the work is done. A stale base is not one of those: you bring it up to date yourself, by merging the base in. Whenever you end one, its last lines say where you
   stopped, what's next and why.
 
 ## Independent work runs at the same time
@@ -93,23 +93,27 @@ or ask. Never guess one.
   never a local copy that may be stale. A child is kept fresh against its parent, the parent
   against its own base ([per-branch bases](docs/per-branch-bases.md)).
 - One task, one branch. Run parallel tasks in separate worktrees, never in one shared checkout.
-  If `branchModel.style` is `rebase`, the task lives on one long-lived branch kept rebased onto
+  If `branchModel.style` is `rebase`, the task lives on one long-lived branch kept up to date with
   its base instead; phases are commit series on it, not new branches. `pr-later`
   works the same way on one working branch, with no PR until the person says to open one.
-- **Never work on a stale base.** Run `python <kit root>/scripts/base-freshness.py` at the two
-  points staleness costs something, and only those: **Stage 0 (Orient)**, before any work, and
+- **Don't build on a stale base unasked.** Run `python <kit root>/scripts/base-freshness.py` at the
+  two points staleness costs something, and only those: **Stage 0 (Orient)**, before any work, and
   **immediately before a push or PR** (`pre-push-gates`). If it reports STALE (more than
   `branchModel.maxBehind` commits behind, default 0), bring the branch up to date **yourself**
-  after approval if published, before doing anything else, and carry on: rebase onto `origin/<base>` (`--update-refs` for a
-  stack), resolve any conflicts keeping both sides' intent, re-run the check and, if work was
-  already written, the gates, and ask for the exact force push with `--force-with-lease`, saying so in
-  the PR. Never hand the rebase to the person. Besides approval walls, stop when the fetch still fails after you have
+  before doing anything else, and carry on: `git merge origin/<base>` into it (a stack bottom-up,
+  each phase branch merging the one below), resolve any conflicts keeping both sides' intent,
+  re-run the check and, if work was already written, the gates. A merge rewrites nothing, so it
+  needs no approval and no force push; the push after it is an ordinary one. Only
+  `branchModel.update: "rebase"` rebases instead, in any style, with its approval walls. Never hand
+  the update to the person. Besides approval walls, stop when the fetch still fails after you have
   retried and diagnosed it (then name the credential or access it needs), or when a conflict
-  needs a decision the spec and the diff can't make; then name the hunk and why, with the rebase
+  needs a decision the spec and the diff can't make; then name the hunk and why, with the merge
   paused cleanly or aborted, never half-applied. The steps are in the `pre-push-gates` skill.
-  Neither checkpoint is skippable; the stages between them don't re-run it. Diff against the merge-base it
-  prints — `--merge-base-only` prints that alone, and never stops a stage — never against a local
-  branch.
+  **If the person says to skip the update** ("work on it as is", "just do this quickly"), run the
+  check with `--as-is` at both checkpoints for that task, say in one line how far behind the branch
+  is, and carry on: no second question, no reason needed. The stages between the checkpoints
+  don't re-run it. Diff against the merge-base it prints — `--merge-base-only` prints that alone, and
+  never stops a stage — never against a local branch.
 
 ## Research before you claim
 
@@ -206,6 +210,7 @@ or ask. Never guess one.
 ## Outbound approval
 
 - Before every push, PR creation and published-branch rebase, ask with the question tool and wait.
+  Merging the base into your branch is neither: it needs no ask (the push after it does).
   With no question tool in this session, ask in chat with the same content and act on the person's
   explicit yes. Never tell them to switch to another session or host to answer.
   A push question names branch, remote, commits and gate result; recommend Push when green.

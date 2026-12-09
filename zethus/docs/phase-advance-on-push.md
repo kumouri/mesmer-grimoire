@@ -21,7 +21,9 @@ team's process allows.
 Every push, including a backup or CI fix, and every PR creation now waits for its own
 question-tool approval. A published-branch rebase waits for approval before rewriting;
 each subsequent force push waits for a separate explicit approval naming remote commits
-replaced. These walls supersede automatic rebase/push instructions in this record.
+replaced. These walls supersede automatic rebase/push instructions in this record. Since
+2026-12-09 a moved base is merged in, not rebased onto, unless `branchModel.update` is `"rebase"`
+([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 Phase advancement still follows the approved push and PR; `pr-later` retains its local
 committed-and-green advance condition. See [the procedure](outbound-approval.md).
 
@@ -43,8 +45,8 @@ review and demos, that gate stops all work: phase 1 waits for days on phase 0's 
 | Next phase starts when | The previous phase is committed, its gates are green, and it is pushed to its PR | The same |
 | Where the next phase goes | A new branch **stacked** on the previous phase's branch | The next commit series on the same branch, pushed to the same PR |
 | Its PR targets | The previous phase's branch, so the PR shows only this phase | The one PR already open against `<base>` |
-| Earlier PR merges | GitHub retargets the next PR to `<base>` when the merged branch is deleted. With a merge commit nothing else changes. After a squash or rebase merge, run `git rebase --onto origin/<base> <old tip of the merged phase>` | — |
-| `<base>` moves (freshness STALE) | From the top of the stack, `git rebase --update-refs origin/<base>` rebases every phase branch in one go; push each with `--force-with-lease` | `git rebase origin/<base>`, then push with `--force-with-lease` |
+| Earlier PR merges | GitHub retargets the next PR to `<base>` when the merged branch is deleted. With a merge commit nothing else changes. After a squash or rebase merge, merge `origin/<base>` in: the diff against it is then this phase alone (under `branchModel.update: "rebase"`, run `git rebase --onto origin/<base> <old tip of the merged phase>` instead) | — |
+| `<base>` moves (freshness STALE) | Bottom-up: the lowest phase branch merges `origin/<base>`, each one above merges the branch below; plain pushes. Under `branchModel.update: "rebase"`: from the top of the stack, `git rebase --update-refs origin/<base>`, then push each with `--force-with-lease` | `git merge origin/<base>`, then a plain push. Under `update: "rebase"`: `git rebase origin/<base>`, then push with `--force-with-lease` |
 | How the team merges | Bottom-up, when the feature is done: phase 0 into `<base>`, then each PR above it once it is retargeted | The one PR, when the feature is done |
 
 A team that wants one PR per feature should use `rebase` style. A team that wants each phase to be
@@ -61,7 +63,7 @@ left out. `BUILT` still means the last phase has merged.
 
 | Option | What it means | What it costs | |
 |---|---|---|---|
-| A — stack on the previous branch, PR targets it | Phase N+1 branches from phase N; its PR diff is that phase alone | Merges go bottom-up, and a moved base means a stack rebase (`--update-refs`) | **Chosen** |
+| A — stack on the previous branch, PR targets it | Phase N+1 branches from phase N; its PR diff is that phase alone | Merges go bottom-up, and a moved base means a stack update (a merge bottom-up since 2026-12-09; before that, a rebase with `--update-refs`) | **Chosen** |
 | B — stack on the previous branch, every PR targets `<base>` | No retargeting | Each PR shows every earlier unmerged phase too, so review repeats, and merging a later PR first silently merges the earlier ones | |
 | C — keep the merge gate and add a config switch to drop it | Old behaviour by default | Keeps the default that blocks work on any team with a slow merge process | Declined |
 

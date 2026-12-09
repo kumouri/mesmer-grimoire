@@ -6,10 +6,10 @@
 | Date | 2026-10-07 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's report of using the kit, 2026-10-07 |
-| Enforced where | [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) ("Check the base at two points"), [`../copilot-instructions.md`](../copilot-instructions.md), [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) step 0 and *Bring a stale branch up to date*, `--merge-base-only` and the STALE message in [`../scripts/base-freshness.py`](../scripts/base-freshness.py), and the stale-base refusal in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py) |
+| Enforced where | [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) ("Check the base at two points"), [`../copilot-instructions.md`](../copilot-instructions.md), [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) step 0 and *Bring a stale branch up to date*, `--merge-base-only` and the STALE message in [`../scripts/base-freshness.py`](../scripts/base-freshness.py), the stale-base refusal in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py), and the base-merge pass-through in [`../com.github.copilot/hooks/approval_guard.py`](../com.github.copilot/hooks/approval_guard.py) |
 | Supersedes | the original cadence: `base-freshness.py` at the start of every stage, plus separately inside several skills |
 | Superseded by | — |
-| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. |
+| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. 2026-12-09: a stale branch is brought up to date by merging the base in, not by rebasing, in every style (`branchModel.update`), and the person can skip the update for a task, which runs both checkpoints with `--as-is` ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). |
 
 This repo keeps no `docs/adr/` of its own (`zethus/scripts/new-adr.py` writes ADRs into a
 *consuming* project), so the kit's own decisions are recorded here, in ADR shape.
@@ -25,7 +25,9 @@ diff against obtains it without a gate.
 Every push, including a backup or CI fix, and every PR creation now waits for its own
 question-tool approval. A published-branch rebase waits for approval before rewriting;
 each subsequent force push waits for a separate explicit approval naming remote commits
-replaced. These walls supersede automatic rebase/push instructions in this record.
+replaced. These walls supersede automatic rebase/push instructions in this record. Since
+2026-12-09 a stale branch is updated by a merge, which rewrites nothing and needs no approval of
+its own; the rebase walls apply only under `branchModel.update: "rebase"`.
 Phase advancement still follows the approved push and PR; `pr-later` retains its local
 committed-and-green advance condition. See [the procedure](outbound-approval.md).
 
@@ -75,6 +77,8 @@ moves costs nothing yet: the next checkpoint catches it before any of it is publ
     Any stage that needs a diff base uses that mode, never the gating form.
   - The two checkpoints stay non-skippable. The agent's refusal table covers "skip the freshness
     check" at both; a tolerance remains a config decision (`branchModel.maxBehind`), recorded once.
+    *Amended 2026-12-09:* the person can skip the update for a task; both checkpoints then run with
+    `--as-is` and report how far behind the branch is ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
   - A new or rewritten skill must not add a third gate call. `tests/test_zethus.py` holds the
     cadence to the two checkpoints, so a third would land red rather than quietly accumulate.
 
@@ -145,3 +149,73 @@ working agreement and the skills to it, including that no agent file asks the pe
 used to hand the rebase over: the stop-table row, the STALE row of the exit-code table, the
 `rebase`-style Stage 0 bullet, and the refusal-table row. The procedure lives in the skill, the
 script and this record, so a customized copy of the agent file can take the change by hand.
+
+## Amendment, 2026-12-09: merge the base in, and skip the update when asked
+
+| Field | Value |
+|---|---|
+| Status | Accepted |
+| Deciders | Ceryce Armstrong |
+| Source | Ceryce's request, paraphrased, 2026-12-09 |
+| Enforced where | `branchModel.update`, the STALE plan and `--as-is` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py); `base_merge()` in [`../com.github.copilot/hooks/approval_guard.py`](../com.github.copilot/hooks/approval_guard.py); `SKIP_UPDATE_RE` in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py); [pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date); the agent's freshness section; `tests/test_zethus_merge_update.py` |
+
+**What was wrong.** Two kinds of friction, both at the checkpoints.
+
+1. **Updating a branch meant rewriting it.** A stale branch was brought up to date by a rebase,
+   which rewrites history. A published branch then needed a rewrite approval before the rebase
+   and a separate force-push approval after it, at each checkpoint where the base had moved, and a
+   stack needed them for every branch in it. The approval hook had to recognise and hold rebases,
+   and the run of fixes before this one (the hook refusing a rebase the person had approved, then
+   refusing an approved push named by its checkout) came from that hook standing in ordinary work.
+2. **The person couldn't say "leave it as it is".** For a quick task, catching the branch up could
+   cost more than the task. The agent's refusal table declined exactly that request, and this
+   record said neither checkpoint was skippable. Ceryce's request, paraphrased: Zethus should
+   update a branch by merging instead of rebasing, and when she says to skip the update for
+   something quick, it should just do the work on the branch as it is.
+
+**Decision.**
+
+- **Merge, not rebase, by default, in every style.** A stale branch is brought up to date with
+  `git merge origin/<base>`: a merge commit, nothing rewritten. How a branch is updated is a key of
+  its own, `branchModel.update`: `"merge"` (default) or `"rebase"`. `branchModel.style` lays out
+  branches and PRs, and no longer decides it, so an install whose config says `style: "rebase"` or
+  `"pr-later"` and has no `update` key merges, with no config edit. Rebasing stays available as the
+  explicit `update: "rebase"`, with its approval walls as before.
+- **A stack updates bottom-up.** The lowest phase branch merges `origin/<base>`, and each branch
+  above it merges the one below. Each is then pushed with its ordinary push approval.
+- **Conflicts are resolved in the merge as they were in the rebase:** keep both sides' intent, and
+  stop only for a hunk the spec and the diff can't decide, with the merge paused cleanly (the
+  hunk's markers intact, everything else staged) or undone with `git merge --abort`. A merge shows
+  each conflict once, against the whole branch, where a rebase could show it at every commit.
+- **No approval for the merge.** Merging the base into the working branch neither rewrites nor
+  publishes anything, so it is not an approval wall. The approval hook lets `git merge`, and its
+  `--continue` and `--abort`, through without asking, in every command form it reads (bare,
+  `git -C <repo>`, a leading `Set-Location`/`cd`), whatever a branch name or message in it says.
+  The push after it is an ordinary push, held as every push is, and needs no force. "A merge" as
+  an approval wall still means merging a PR, or merging into the base, and that wall is unchanged:
+  a person merges PRs, and a merge into the base reaches anyone only through a push the hook holds.
+- **The person can skip the update.** When they say so ("don't update the branch", "just do this
+  quickly", "work on it as is"), the agent does the work on the branch as it stands, at both
+  checkpoints, for that task: `base-freshness.py --as-is` prints one `AS IS` line with how many
+  commits behind the branch is and exits 0, and the agent says that line and carries on. Their
+  words are enough: no second question, no reason asked for, no config edit, no refusal. The
+  refusal-table row and the "neither is skippable" rule are gone. The stop guard neither refuses a
+  stop nor reminds the next prompt to update a branch the person said to leave as it stands.
+
+**Diffs and reviews after a merge.** The merge-base is then the base's tip, so `git diff
+origin/<base>...HEAD`, which every diff, research note and PR body already used, still shows only
+this branch's change. A commit list leaves the merges out with `--no-merges`. A two-dot diff would
+be wrong, and the PR skill says so. `baseline-gates.py scope`, which diffs from the commit Phase -1
+surveyed, follows the branch's own first-parent history when it holds a merge, so files that came
+in from the base aren't counted as Phase -1's.
+
+**What it costs.** The branch's history is no longer linear: it carries merge commits from its
+base, and the PR's commit list shows them. A team that wants a linear branch sets
+`branchModel.update: "rebase"` and keeps the walls that come with it. A skipped update means the
+gates and the PR describe a tree that is behind its base; the PR body says by how many commits, at
+the person's word, so a reviewer sees it.
+
+**What doesn't change.** The two checkpoints and their fetch; `--merge-base-only` and `--base-for`
+never gating; a failed fetch is still a stop once diagnosed (under `--as-is` it reports as of the
+last fetch instead, since there is nothing to wait for); the push and PR approval walls; and a
+person merging PRs. Nothing in this amendment adds a refusal, a confirmation or a gate.

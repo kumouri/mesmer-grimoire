@@ -10,7 +10,7 @@ What it reads: the session's transcript (``transcriptPath`` on stdin) or a last-
 the host sends one. It is a *Zethus turn* when the last assistant message opens with the agent's
 header line (``Stage N · …`` or ``Answering your question``). It is a *real stop* when that message
 ends with a ``Stopped at:`` line and a ``Why:`` line whose reason names a wall: sign-off, a
-decision, an answer, a failed fetch, a rebase conflict, a refusal, a stuck branch, a merge, or the
+decision, an answer, a failed fetch, a merge or rebase conflict, a refusal, a stuck branch, a merge, or the
 work being done. A ``Why:`` that names something only the person (or an admin) can give is a wall
 too (:func:`names_human_only_wall`): access, a permission or grant, a credential or token, SSO, a
 VPN or network access, or an auth refusal (401, 403, denied, forbidden). That last case is why the
@@ -56,11 +56,14 @@ with a failure, words saying it was already there (pre-existing, on the base, Ph
 the change) and a request for leave (to fix it, or to skip it) is refused. Stage 2 is exempt, since
 a failure Phase -1 can't fix safely is asked there, once; so is a ``Why:`` that names a real decision.
 
-A stale base is not a wall either: the agent rebases the branch itself and carries on. A stop whose
-``Why:`` is about the branch being stale, behind or needing a rebase is refused with a reason that
-says to do the rebase, unless that ``Why:`` names one of the two walls a stale base can still hit: a
-failed fetch (no answer from ``base-freshness``) or a conflict the spec and the diff can't settle.
-A sign-off or done stop that only mentions a rebase already made is left alone.
+A stale base is not a wall either: the agent brings the branch up to date itself (a merge from the
+base, by default) and carries on. A stop whose ``Why:`` is about the branch being stale, behind or
+needing an update is refused with a reason that says to do it, unless that ``Why:`` names one of the
+two walls a stale base can still hit: a failed fetch (no answer from ``base-freshness``) or a
+conflict the spec and the diff can't settle. A sign-off or done stop that only mentions an update
+already made is left alone, and so is one that says the branch was left as it stands: the person can
+skip the update for a task (``SKIP_UPDATE_RE``), and then neither the stop nor the next prompt is
+told to update it.
 
 Nor is a job the agent can do with its own tools (``docs/do-the-work-yourself.md``). Three more
 stops are refused for that reason:
@@ -164,7 +167,16 @@ STALE_WHY_RE = re.compile(r"\b(stale (?:base|branch)|(?:base|branch) is stale|re
                           r"|behind (?:origin|the base|its base|the integration branch))\b")
 STALE_WALL_RE = re.compile(r"\b(conflict\w*|hunks?|fetch\w*|no answer"
                            # a Why that only mentions a rebase already done, at another wall
-                           r"|sign-?off|goal is complete|change is done|work is done|no further phase)\b")
+                           r"|sign-?off|goal is complete|change is done|work is done|no further phase"
+                           # or a branch the person said to leave as it stands
+                           r"|as is|as it stands|not updat\w*|without updat\w*|skip\w*)\b")
+# The person saying to skip the update for this task: "don't update the branch", "just do this
+# quickly", "work on it as is". Their words are enough; nothing asks them why.
+SKIP_UPDATE_RE = re.compile(
+    r"\b(?:(?:do not|don't|dont|no need to|skip(?:ping)?(?: the)?)\s+(?:update|updating|merg\w*|rebas\w*"
+    r"|sync\w*|refresh\w*|freshness)\b"
+    r"|as is\b|as it stands\b|as-is\b|just do (?:this|it|that) quick\w*|quick(?:ly)? as is)",
+    re.IGNORECASE)
 # A Why that waits on the person to do work the agent has the tools for.
 HANDOFF_WHY_RE = re.compile(
     r"\b(?:(?:for|on)\s+(?:you|the person|the user|them|someone)\s+to"
@@ -644,14 +656,17 @@ def refusal(reply: str, rule: str, labor: str, seen: int) -> str:
     elif rule == "refuse:pre-existing":
         reason = PRE_EXISTING_REASON
     elif rule == "refuse:stale-base":
-        reason = ("Zethus: a stale base is not a stop, and the rebase is not the person's to do. Bring "
-                  "the branch up to date yourself, after asking for approval if published: rebase onto origin/<base> (a stack from its top "
-                  "with --update-refs), resolve any conflicts keeping both sides' intent, re-run "
-                  "base-freshness until it reports FRESH, re-run the gates if work was already written, "
-                  "and ask for specific force-push approval before pushing with --force-with-lease, saying in the PR that it was "
-                  "rebased. Then carry on. Stop only if the fetch fails, or a conflict needs a decision "
-                  "the spec and the diff can't make; then name the hunk and why, with the rebase paused "
-                  "cleanly or aborted. The steps are in pre-push-gates, \"Bring a stale branch up to date\". ")
+        reason = ("Zethus: a stale base is not a stop, and updating the branch is not the person's to "
+                  "do. Bring the branch up to date yourself: git merge origin/<base> into it (a stack "
+                  "bottom-up, each phase branch merging the one below), resolve any conflicts keeping "
+                  "both sides' intent, re-run base-freshness until it reports FRESH, re-run the gates "
+                  "if work was already written, and push as usual: nothing is rewritten, so no force "
+                  "push. Under branchModel.update \"rebase\", ask before rebasing a published branch "
+                  "and before the --force-with-lease push. Then carry on. Stop only if the fetch fails, "
+                  "or a conflict needs a decision the spec and the diff can't make; then name the hunk "
+                  "and why, with the merge paused cleanly or aborted. If the person said to work on the "
+                  "branch as it stands, say how far behind it is in one line and carry on. The steps "
+                  "are in pre-push-gates, \"Bring a stale branch up to date\". ")
     elif labor:
         reason = labor
     elif rule == "refuse:unlisted-questions":
@@ -707,10 +722,14 @@ def decide_prompt(event: dict, reply: str | None = None) -> tuple[str, str]:
             "the base. Unless this message is a question, do that first: "
             + PRE_EXISTING_REASON.split(": ", 1)[1].strip()), "remind:pre-existing"
     if hands_back_rebase(reply):
+        if SKIP_UPDATE_RE.search(str(event.get("prompt") or "")):
+            return "", "none:skip-update"  # the person said to work on the branch as it stands
         return context(
             "Zethus: your last turn stopped for a stale base, which is not a stop. Unless this "
-            "message is a question, ask before a published rebase, then rebase the branch yourself first (pre-push-gates, \"Bring a "
-            "stale branch up to date\"), re-run base-freshness and the gates, then carry on."), "remind:stale-base"
+            "message is a question, or says to work on the branch as it stands, bring the branch up "
+            "to date yourself first: git merge origin/<base> (under branchModel.update \"rebase\", "
+            "ask before a published rebase) (pre-push-gates, \"Bring a stale branch up to date\"), "
+            "re-run base-freshness and the gates, then carry on."), "remind:stale-base"
     labor, labor_name = labor_rule(reply)
     if labor:
         return context("Zethus: your last turn stopped for a job that was yours. Unless this message is a "

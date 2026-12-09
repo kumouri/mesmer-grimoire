@@ -188,6 +188,13 @@ class Chain(unittest.TestCase):
     def own_commits(self, base_ref: str) -> int:
         return int(self.git(self.work, "rev-list", "--count", f"{base_ref}..HEAD"))
 
+    def own_files(self, base_ref: str) -> list[str]:
+        """What a three-dot diff against the base shows: this branch's change alone."""
+        return self.git(self.work, "diff", "--name-only", f"{base_ref}...HEAD").split()
+
+    def merge(self, ref: str) -> None:
+        self.git(self.work, "merge", "-q", "--no-edit", ref)
+
     # -- the chain -------------------------------------------------------------------------------
     def test_the_child_is_checked_against_its_long_lived_parent(self):
         code, out = self.check()
@@ -217,6 +224,18 @@ class Chain(unittest.TestCase):
         code, out = self.check()
         self.assertEqual(code, 1, out)
         self.assertIn("STALE — 2 commit(s) behind origin/epic/search", out)
+        self.assertIn("git merge origin/epic/search on this branch", out)
+        self.assertNotIn("onto     ", out, "the parent only gained commits")
+        self.merge("origin/epic/search")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.own_files("origin/epic/search"), ["mine.txt"])
+
+    def test_with_update_rebase_the_moved_parent_is_rebased_onto(self):
+        self.set_config({"bases": CHAIN, "update": "rebase"})
+        self.land("epic/search", 2)
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
         self.assertIn("rebase onto origin/epic/search (a stack from its top", out)
         self.assertNotIn("onto     ", out, "the parent only gained commits: a plain rebase is right")
         self.git(self.work, "rebase", "-q", "origin/epic/search")
@@ -242,7 +261,28 @@ class Chain(unittest.TestCase):
         self.assertIn("why      branchModel.bases['epic/search'] (exact name)", out)
         self.assertIn("STALE — 1 commit(s) behind origin/develop", out)
 
+    def rewrite_parent(self) -> None:
+        """Someone rebases the parent onto a moved develop and force-pushes it."""
+        self.land("develop", 1)
+        self.git(self.seed, "checkout", "-q", "-B", "epic/search", "origin/epic/search")
+        self.git(self.seed, "rebase", "-q", "origin/develop")
+        self.git(self.seed, "push", "-q", "--force", "origin", "epic/search")
+
+    def test_a_rewritten_parent_is_merged_in_as_it_is_now(self):
+        self.rewrite_parent()
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("onto     origin/epic/search was rewritten since this branch forked from it: "
+                      "the merge brings origin/epic/search in as it is now", out)
+        self.assertNotIn("git rebase", out)
+        self.merge("origin/epic/search")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.own_files("origin/epic/search"), ["mine.txt"],
+                         "the diff against the parent is still this branch's change alone")
+
     def test_a_rewritten_parent_replays_only_the_childs_own_commits(self):
+        self.set_config({"bases": CHAIN, "update": "rebase"})
         old_parent = self.rev("origin/epic/search")
         self.land("develop", 1)
         self.git(self.seed, "checkout", "-q", "-B", "epic/search", "origin/epic/search")
@@ -279,12 +319,32 @@ class Chain(unittest.TestCase):
         self.assertIn("retarget: epic/search has merged into develop -> moving up to develop",
                       log.read_text(encoding="utf-8"))
 
-        self.git(self.work, "rebase", "-q", "origin/develop")
+        self.merge("origin/develop")
         code, out = self.check()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.own_commits("origin/develop"), 1)
+        self.assertEqual(self.own_files("origin/develop"), ["mine.txt"])
+
+    def squash_parent(self) -> None:
+        self.git(self.seed, "fetch", "-q", "origin")
+        self.git(self.seed, "checkout", "-q", "-B", "develop", "origin/develop")
+        self.git(self.seed, "merge", "-q", "--squash", "origin/epic/search")
+        self.git(self.seed, "commit", "-q", "-m", "epic work (squashed)")
+        self.git(self.seed, "push", "-q", "origin", "develop", ":epic/search")
+
+    def test_a_parent_squash_merged_and_deleted_retargets_and_merges_cleanly(self):
+        self.squash_parent()
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("RETARGET — epic/search is gone from origin (merged and deleted", out)
+        self.assertIn("git merge origin/develop on this branch", out)
+        self.merge("origin/develop")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.own_files("origin/develop"), ["mine.txt"],
+                         "the squashed parent's work is the base's, not this branch's")
 
     def test_a_parent_squash_merged_and_deleted_retargets_with_onto(self):
+        self.set_config({"bases": CHAIN, "update": "rebase"})
         old_parent = self.rev("origin/epic/search")
         self.git(self.seed, "fetch", "-q", "origin")
         self.git(self.seed, "checkout", "-q", "-B", "develop", "origin/develop")

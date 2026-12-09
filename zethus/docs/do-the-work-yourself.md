@@ -25,7 +25,9 @@ Every push, including a backup or CI fix, and every PR creation now waits for it
 question-tool approval (an explicit yes in chat where the session has no question tool).
 A published-branch rebase waits for approval before rewriting;
 each subsequent force push waits for a separate explicit approval naming remote commits
-replaced. These walls supersede automatic rebase/push instructions in this record.
+replaced. These walls supersede automatic rebase/push instructions in this record. Since
+2026-12-09 a stale branch is updated by merging the base in, which needs no approval of its own
+([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 Phase advancement still follows the approved push and PR; `pr-later` retains its local
 committed-and-green advance condition. See [the procedure](outbound-approval.md).
 
@@ -81,7 +83,7 @@ draft before asking for a paste).
 
 The (b) gates kept as they were include spec sign-off, every decision put with the question tool,
 the merge, every write to Jira, Confluence, Datadog, Jenkins or SonarQube, a destructive delete, an
-expired token or a missing scope, a VPN, a rebase conflict the spec can't settle, a gate-remediation
+expired token or a missing scope, a VPN, a merge or rebase conflict the spec can't settle, a gate-remediation
 or waiver ruling, a stuck branch after the fresh-eyes leads, the refusals, and carrying a
 session-review report out.
 
