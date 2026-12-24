@@ -30,6 +30,11 @@ says (:func:`base_merge`): it is how Zethus brings a stale branch up to date, by
 rewrites and publishes nothing. ``--continue`` and ``--abort`` go through the same way. The push
 that follows is an ordinary push, held as every push is.
 
+What counts as a push is read from the command a shell call runs, at its command positions
+(:func:`shell_label`), never from a quoted body or a description: a Jira or Confluence write, or a
+commit message, that only mentions ``git push`` is not held. Non-shell tools are held only for PR
+creation, by tool name.
+
 The checkout is the one the call names: the tool's cwd argument, else ``git -C <repo>`` or one
 leading ``Set-Location <repo>;`` / ``cd <repo>;`` / ``cd <repo> &&``, resolved against the event
 cwd. That cwd may be a workspace folder holding several repositories and not itself a checkout
@@ -72,6 +77,16 @@ QUESTIONS = {"ask_user", "AskUserQuestion", "vscode/askQuestions", "vscode_askQu
              "ask_questions", "request_user_input"}
 SHELLS = {"bash", "powershell", "Bash", "run_in_terminal", "terminal",
           "execute", "exec_command", "shell", "run_shell_command"}
+# Shell text is split into commands at these characters (outside quotes); a command's first word
+# decides what it is. Wrappers and keywords before it are skipped; INNER_FLAGS introduce a nested
+# command (``bash -c "..."``, ``powershell -Command ...``, ``cmd /c ...``).
+OPERATOR_CHARS = frozenset(";()<>|&`")
+WRAPPERS = {"env", "command", "exec", "sudo", "time", "nohup", "call", "xargs"}
+KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "{", "}", "!"}
+SHELL_HOSTS = {"bash", "sh", "zsh", "pwsh", "powershell", "cmd"}
+INNER_FLAGS = {"-c", "-lc", "-command", "/c", "/k"}
+GIT_VALUE_FLAGS = {"-c", "--git-dir", "--work-tree", "--namespace"}
+ASSIGN_RE = re.compile(r"[a-z_][a-z0-9_]*=")
 MARKER = "ZETHUS_APPROVAL:"
 TTL = 900
 LABELS = ("Push", "Force push", "Open PR", "Rebase", "Hold")
@@ -123,15 +138,130 @@ def action(name: str, args: dict) -> str:
         return ""
     if base_merge(args):
         return ""
-    # Search the entire payload, not just command: hosts use command, script,
-    # commands and input. Quotes, escapes and global git options cannot hide push.
-    payload = json.dumps(args).replace(r"\n", " ").replace(r"\r", " ")
-    text = re.sub(r"[\\`'\"]", "", payload).lower()
-    if re.search(r"\bgit(?:\.exe)?\b.*\bpush\b", text):
-        return "Force push" if re.search(r"--force|--mirror|(?:\s|\")-[a-z]*f|\+[^\s]", text) else "Push"
-    if re.search(r"\bgh(?:\.exe)?\b.*\bpr\b.*\bcreate\b", text):
+    return strongest({shell_label(text) for text in run_texts(args)})
+
+
+def run_texts(args: dict) -> list[str]:
+    """The strings a shell call runs: every string argument except the ones that only describe or
+    place the call (``NOT_RUN``). Hosts put the command in ``command``, ``script``, ``commands`` or
+    ``input``; an unknown key stays in, so a new host's field cannot hide a push."""
+    texts = []
+    for key, value in args.items():
+        if key in NOT_RUN:
+            continue
+        for item in (value if isinstance(value, list) else [value]):
+            if isinstance(item, str):
+                texts.append(item)
+    return texts
+
+
+def norm(word: str) -> str:
+    return re.sub(r"[\\`'\"]", "", word).lower()
+
+
+def shell_label(text: str, depth: int = 0) -> str:
+    """The outbound action a shell text runs, read at command positions only.
+
+    The text is split into shell words (quotes kept, so a quoted body is one word) and into
+    commands at ``;``, ``&&``, ``||``, ``|``, ``(``, ``)`` and backticks. Only a command's first word
+    decides what it is, so ``jira comment --body "run git push later"`` runs no push, while
+    ``bash -c "git push"``, ``cmd /c``, ``Invoke-Expression`` and wrappers such as ``env`` or
+    ``sudo`` are read as the command they run. Text that cannot be split into words is read by
+    :func:`loose_label`, the old whole-text match, so an unreadable form is held, not passed.
+    """
+    if depth > 4:
+        return loose_label(text)
+    # A newline is read both as a command break and as a space, so a push cannot hide behind
+    # either reading ("git\npush" and "cd x\ngit push" are both held).
+    readings = {text.replace("\r", ";").replace("\n", ";"), text.replace("\r", " ").replace("\n", " ")}
+    labels = {split_label(reading, depth) for reading in readings}
+    return strongest(labels)
+
+
+def strongest(labels: set[str]) -> str:
+    return next((label for label in ("Force push", "Push", "Open PR", "Rebase") if label in labels), "")
+
+
+def split_label(text: str, depth: int) -> str:
+    lexer = shlex.shlex(text, posix=False, punctuation_chars="".join(sorted(OPERATOR_CHARS)))
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return loose_label(text)
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if set(token) <= OPERATOR_CHARS:
+            segments.append([])
+        else:
+            segments[-1].append(token)
+    return strongest({segment_label(words, depth) for words in segments if words})
+
+
+def segment_label(raw: list[str], depth: int) -> str:
+    words = [norm(w) for w in raw]
+    i, wrapped = 0, False
+    while i < len(words):
+        if ASSIGN_RE.match(words[i]) or words[i] in WRAPPERS or words[i] in KEYWORDS:
+            wrapped, i = True, i + 1
+        elif wrapped and words[i].startswith("-"):
+            i += 1
+        else:
+            break
+    if i >= len(words):
+        return ""
+    # The command's name, whether bare, a path to git.exe or quoted.
+    head = re.sub(r"\.exe$", "", re.split(r"[\\/]", strip_quotes(raw[i]))[-1].lower())
+    rest, raw_rest = words[i + 1:], raw[i + 1:]
+    if head == "git":
+        return git_label(rest)
+    if head == "gh":
+        return gh_label(rest)
+    if head in ("iex", "invoke-expression"):
+        return shell_label(strip_quotes(" ".join(raw_rest)), depth + 1)
+    if head in SHELL_HOSTS:
+        for j, word in enumerate(rest):
+            if word in INNER_FLAGS:
+                return shell_label(strip_quotes(" ".join(raw_rest[j + 1:])), depth + 1)
+    return ""
+
+
+def git_label(args: list[str]) -> str:
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GIT_VALUE_FLAGS else 1  # global options before the subcommand
+    if i >= len(args):
+        return ""
+    sub, rest = args[i], args[i + 1:]
+    if sub == "push":
+        forced = any(a.startswith(("--force", "+")) or a == "--mirror" or re.fullmatch(r"-[a-z]*f[a-z]*", a)
+                     for a in rest)
+        return "Force push" if forced else "Push"
+    return "Rebase" if sub == "rebase" else ""
+
+
+def gh_label(args: list[str]) -> str:
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in ("-r", "--repo") else 1
+    return "Open PR" if args[i:i + 2] == ["pr", "create"] else ""
+
+
+def strip_quotes(text: str) -> str:
+    text = text.strip()
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'" else text
+
+
+def loose_label(text: str) -> str:
+    """The whole-text match, used only for shell text no word split can read: any ``git`` before a
+    ``push`` (quotes and backslashes removed), so an unreadable form is held rather than passed."""
+    flat = re.sub(r"[\\`'\"]", "", text).lower()
+    if re.search(r"\bgit(?:\.exe)?\b.*\bpush\b", flat):
+        return "Force push" if re.search(r"--force|--mirror|(?:\s|\")-[a-z]*f|\+[^\s]", flat) else "Push"
+    if re.search(r"\bgh(?:\.exe)?\b.*\bpr\b.*\bcreate\b", flat):
         return "Open PR"
-    if re.search(r"\bgit(?:\.exe)?\b.*\brebase\b", text):
+    if re.search(r"\bgit(?:\.exe)?\b.*\brebase\b", flat):
         return "Rebase"
     return ""
 

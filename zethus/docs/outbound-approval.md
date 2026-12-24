@@ -44,7 +44,11 @@ advance locally when committed and green. Never merge.
 
 The plugin registers [approval_guard.py](../com.github.copilot/hooks/approval_guard.py)
 for `preToolUse`, `postToolUse` and `userPromptSubmitted` in both plugin layouts. It recognizes visible git
-pushes, PR creation commands and rebases, and refuses only what it can read. A plain
+pushes, PR creation commands and rebases, and refuses only what it can read. It reads a shell call's
+words at their command positions (after the start, `;`, `&&`, `||`, `|`, `(` or a backtick, and inside
+`bash -c`, `powershell -Command`, `cmd /c` or `Invoke-Expression`), so a quoted body or description
+that only mentions `git push` or `gh pr create` is never held: a Jira or Confluence write is not a push.
+Non-shell tools are held only for PR creation by name. A plain
 `git merge` into the checked-out branch is none of those: it passes untouched in every
 checkout form below, whatever a branch name or message in it says ([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
 A merge chained to another command (`git merge … && git push`) is still read as a whole, as
