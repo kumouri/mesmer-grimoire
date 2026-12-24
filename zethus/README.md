@@ -642,7 +642,8 @@ The keys are the same in every location.
 | `branchModel.base` | agent, `zethus-pr-description`, `docs-sync-check`, `base-freshness` | The default base: the integration branch. Default: `develop` if it exists, else the default branch. |
 | `branchModel.bases` | agent, `base-freshness`, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | Branch name or glob → that branch's base, e.g. `{"epic/search": "develop", "search/*": "epic/search"}`. An exact name beats a glob, the glob with the most literal characters beats the rest, and a tie is an error. A base from the map has its own base, up to `branchModel.base`. Unset or `{}`: every branch's base is `branchModel.base`, as before. See [Per-branch bases](#per-branch-bases). |
 | `branchModel.style` | agent, `implement-phase`, `zethus-pr-description`, `base-freshness` | `"branch-per-change"` (default): a new branch per change, cut from the freshly fetched base, one branch and PR per phase, each phase stacked on the previous one's pushed branch. `"rebase"`: one long-lived branch kept up to date with the base (the name is historical: it merges like every style unless `branchModel.update` says `"rebase"`); phases are commit series on it, every diff is taken against the merge-base with `origin/<base>`, and the PR body says when the base came in. `"pr-later"`: one working branch like `rebase`, but the next phase starts once the previous one is committed with green gates, the branch is pushed as a backup, and no PR opens until you say so. See [Branch models](#branch-models). |
-| `branchModel.update` | `base-freshness`, agent, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | How a stale branch is brought up to date, in every style: `"merge"` (default) merges `origin/<base>` into it, a merge commit, so nothing is rewritten, no force push is needed, and the only approval is the push's; `"rebase"` rebases it, asking first for a published branch and again for the force push. An install with no such key merges, whatever its `branchModel.style`. See [Branch models](#branch-models). |
+| `branchModel.update` | `base-freshness`, agent, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | How a stale branch is brought up to date, in every style: `"merge"` (default) merges `origin/<base>` into it, a merge commit, so nothing is rewritten, no force push is needed, and the only approval is the push's; `"rebase"` rebases it, asking first for a published branch and again for the force push. An install with no such key merges, whatever its `branchModel.style`. A branch's `branchModel.updates` entry overrides it. See [Branch models](#branch-models). |
+| `branchModel.updates` | `base-freshness`, agent, `pre-push-gates`, `implement-phase` | Branch name or glob → `"merge"` or `"rebase"`: how that branch is brought up to date, resolved like `branchModel.bases` (an exact name beats a glob, the most specific glob wins, a tie is an error). Unmatched branches use `branchModel.update`. For example `{"epic/*": "merge", "spike/*": "rebase"}` keeps long-running branches that others build on merging, and lets short throwaway ones rebase. Unset or `{}`: every branch uses `branchModel.update`. See [Branch models](#branch-models). |
 | `branchModel.maxBehind` | `base-freshness`, agent, `pre-push-gates` | How many commits the branch may be behind `origin/<base>` before a freshness checkpoint (Stage 0, and the pre-push gates) brings it up to date before continuing. Default `0`: any commit behind means the agent updates it first. |
 | `gates.steps[]` | `run-local-gates` | Ordered `{name, command, exitCode?}`. `command` is a string or an argv list; there's no shell. |
 | `gates.lint` / `.build` / `.test` / `.mandatedChecks[]` | `run-local-gates` | Amphion's gate keys, read when `gates.steps` is absent. A mandated check with only a prose `expect` shows as **MANUAL** (not checked). |
@@ -731,8 +732,17 @@ fails after it has retried and diagnosed it (naming the credential or access it 
 conflict needs a decision the spec and the diff can't make; it then names the hunk and why, with
 the merge paused cleanly or aborted ([the steps](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date),
 [the decision](docs/base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
-To rebase instead, set `branchModel.update` to `"rebase"`: the agent then asks before rewriting a
-published branch, and again for the exact `--force-with-lease` push, and says so in the PR.
+To rebase instead, set `branchModel.update` to `"rebase"`, or set it for some branches only in
+`branchModel.updates` (a name or glob to `"merge"` or `"rebase"`): the agent then asks before
+rewriting a published branch, and again for the exact `--force-with-lease` push, and says so in
+the PR. Merge is the default, for every branch, because Zethus can't see who has built on a
+branch: merging the base into a long-running branch leaves every branch on top of it valid, your
+own stacked ones and a teammate's alike, where rebasing it makes each of them rebase in turn
+([the decision](docs/base-freshness-cadence.md#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)).
+Under a merge nothing is ever force-pushed: commits someone else pushed to the branch are merged
+in first, and the approval hook holds `git pull --rebase` as a rebase. Under a rebase, the report
+names what it can see is built on the branch, and warns when a rebase would drop merge commits
+from earlier updates.
 
 **Skipping the update.** Say so ("don't update the branch", "just do this quickly", "work on it as
 is") and the agent works on the branch as it stands, at both checkpoints, for that task: it says in
@@ -740,7 +750,8 @@ one line how many commits behind the branch is and carries on. It asks nothing b
 changes.
 
 ```json
-{ "branchModel": { "base": "develop", "style": "rebase", "update": "merge", "maxBehind": 0 } }
+{ "branchModel": { "base": "develop", "style": "rebase", "update": "merge",
+                  "updates": { "spike/*": "rebase" }, "maxBehind": 0 } }
 ```
 
 ### Per-branch bases
@@ -775,7 +786,9 @@ used `<base>` uses the branch's own:
   deleted from the remote, the report prints `RETARGET`: the child's base is now `develop`, its PR
   is retargeted there, and the map entry can go.
 - **Keeping the parent in sync.** The parent takes the integration branch by merge, so nobody's
-  branch is rewritten; under `branchModel.update: "rebase"`, one only you build on can be rebased
+  branch is rewritten, and each child, which still holds what it was built on, just merges the
+  parent in at its next checkpoint. Where the parent's update is `"rebase"` (`branchModel.updates`,
+  else `branchModel.update`), one only you build on can be rebased
   with `--update-refs`
   ([how](skills/pre-push-gates/SKILL.md#keep-a-chain-of-bases-in-sync)).
 - **PRs and stacks.** A branch's PR targets its base; a stacked phase still targets the previous
@@ -923,7 +936,7 @@ the OAuth2/OIDC auth-replacement phase itself.
 the same design where they overlap, rather than duplicating it:
 
 - **One config vocabulary.** The keys that exist in both (`gates.*`, `branchModel.base`) mean
-  the same thing. `branchModel.bases`, `branchModel.style`, `branchModel.update` and `branchModel.maxBehind` are Zethus's
+  the same thing. `branchModel.bases`, `branchModel.style`, `branchModel.update`, `branchModel.updates` and `branchModel.maxBehind` are Zethus's
   own; Amphion ignores them. When no Zethus config is found in the repo, the scripts read
   `.claude/amphion.config.json`, so a repo using both answers each question once.
 - **Different stages.** Amphion covers what happens *after* the decisions: loading decided

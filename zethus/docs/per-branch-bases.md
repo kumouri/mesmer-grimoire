@@ -10,6 +10,7 @@
 | Enforced where | `branchModel.bases` and `--base-for` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py) (the resolver, the chain, the retarget and rewritten-parent checks, the run log); Stage 0, the stage table and *Branch model* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) (*Bring a stale branch up to date*, *Keep a chain of bases in sync*); [`../skills/zethus-pr-description/SKILL.md`](../skills/zethus-pr-description/SKILL.md) (step 1); [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) (preconditions); [`../copilot-instructions.md`](../copilot-instructions.md) (*Start from a fresh base*, *Pull requests*); the example config; `tests/test_zethus_per_branch_bases.py` |
 | Extends | [Base freshness runs at two checkpoints](base-freshness-cadence.md), [the next phase starts on push](phase-advance-on-push.md), [`pr-later` style](phase-advance-without-pr.md) |
 | Supersedes | — |
+| Amended | 2026-12-24: how each branch is updated is a setting per branch too, `branchModel.updates` ([below](#how-each-branch-is-updated)) |
 | Superseded by | — |
 
 ## Decision
@@ -82,10 +83,34 @@ for a chain of more than one link it prints the chain and what the PR targets.
 | `base-freshness` | The count in `HEAD..origin/<base>`, the merge-base, and the STALE plan |
 | The two checkpoints | Unchanged: Stage 0 and the pre-push gates, once each per change. A child is gated against its parent, the parent against the integration branch when the parent is the branch being worked on. `--base-for`, like `--merge-base-only`, never gates |
 | Stage 0 | What a new branch is cut from: `--base-for <name>` before cutting it |
-| Update steps | `git merge origin/<base>` (or, under `branchModel.update: "rebase"`, `git rebase origin/<base>`) is the branch's base, in every style ([pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)) |
+| Update steps | `git merge origin/<base>` (or, where the branch's update is `"rebase"`, `git rebase origin/<base>`) is the branch's base, in every style ([pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). Whether a branch merges or rebases is its own setting too ([below](#how-each-branch-is-updated)) |
 | PR target | The branch's base; a stacked phase still targets the previous phase's branch, and its freshness is still measured against the base |
 | `pr-later` | The one PR, when the person says to open it, targets the branch's base |
 | Spec and PR text | The base named in a PR body, an update note, or an *As built* list is the branch's own |
+
+### How each branch is updated
+
+Since 2026-12-24 how a branch is brought up to date is a setting per branch, beside its base.
+`branchModel.updates` maps a branch name or glob to `"merge"` or `"rebase"`, resolved by the same
+rules as `branchModel.bases` above (exact name, then the glob with the most literal characters, a
+tie between different values an error). A branch no entry matches uses `branchModel.update`, and
+with neither it merges:
+
+```json
+{
+  "branchModel": {
+    "bases": { "epic/search": "develop", "search/*": "epic/search" },
+    "updates": { "epic/*": "merge", "spike/*": "rebase" }
+  }
+}
+```
+
+A long-lived parent is the case merge is for: every child, and any teammate's branch built on it,
+still holds the commits it was built on after the parent merges its base in, so each is only behind
+its parent and merges it in at its next checkpoint, with no `onto` and nothing rewritten. Rebasing
+the parent instead makes every one of them redo its own. The report's `update` line, and
+`--base-for`, name the setting that applied; under `"rebase"` the STALE plan names what it can see
+built on the branch ([why](base-freshness-cadence.md#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)).
 
 ### When the parent moves
 

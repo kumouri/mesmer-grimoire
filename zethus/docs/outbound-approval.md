@@ -15,9 +15,10 @@ of these actions. Silence, cancellation and a non-interactive run mean hold.
 2. Before creating each PR, prepare its body and ask with its title, base, head and
    the explicit statement that it will not merge. Offer **Open PR** and **Hold**.
    `pr-later` still opens nothing until asked; its backup push needs its own approval.
-3. Before rebasing any branch already on a remote (only under `branchModel.update:
-   "rebase"`), ask first, naming every affected branch in a stack and the published
-   commits to rewrite. Offer **Rebase** and **Hold**. Unpublished branches may still be
+3. Before rebasing any branch already on a remote (only where the branch's update is
+   `"rebase"`: its `branchModel.updates` entry, else `branchModel.update`), ask first, naming
+   every affected branch in a stack, any branch built on it, and the published commits to
+   rewrite. Offer **Rebase** and **Hold**. A `git pull --rebase` is a rebase, and is held as one. Unpublished branches may still be
    rebased locally without asking. Merging the base into the working branch, the default
    way a stale branch is updated, rewrites nothing and publishes nothing: it needs no ask,
    and neither do its `--continue` and `--abort`. The push after it is an ordinary push

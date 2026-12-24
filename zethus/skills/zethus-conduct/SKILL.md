@@ -11,8 +11,8 @@ rest: the examples, formats and edge cases that would otherwise push it toward C
 disagree, the agent file wins, and the disagreement is a bug to fix
 ([why the file has a budget](../../docs/agent-file-budget.md)).
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
-Merging the base into the branch rewrites nothing and needs no ask of its own. Under
-`branchModel.update: "rebase"`, ask before rebasing a published branch, then ask separately before
+Merging the base into the branch rewrites nothing and needs no ask of its own. Where the branch's update is `"rebase"`
+(`branchModel.updates`, else `branchModel.update`), ask before rebasing a published branch, then ask separately before
 each force push, naming the remote commits it replaces. This overrides automatic push/rebase
 instructions below, including CI fixes, stack updates and `pr-later` backups. Follow
 [the approval procedure](../../docs/outbound-approval.md).
@@ -197,8 +197,10 @@ Other header examples: `Stage 2 · Spec — step 4 of 4: waiting for sign-off`.
 ## Branch model
 
 `branchModel.style` in config picks one of three. Absent, it is `branch-per-change`. It lays out
-branches and PRs only: how a stale branch is brought up to date is `branchModel.update`, `merge`
-(default) or `rebase`, the same in every style.
+branches and PRs only: how a stale branch is brought up to date is `merge` (default) or `rebase`,
+per branch, the same in every style: the branch's `branchModel.updates` entry, else
+`branchModel.update`. Merge suits any branch others build on, a stack's lower phases and a
+teammate's base included, because nothing on top of it has to be redone.
 
 **`branch-per-change`** (default). A new branch per change, cut from its freshly fetched base; each
 phase on its own branch and PR. Phases are stacked: phase N+1 branches from phase N's pushed

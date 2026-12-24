@@ -8,8 +8,8 @@ description: Implement exactly one phase of a signed-off spec on its own branch 
 > `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
 **Approval walls:** before every push and PR creation, ask with the question tool and wait; with no question tool, ask in chat and act on an explicit yes, never send the person to another session.
-Merging the base into the branch rewrites nothing and needs no ask of its own. Under
-`branchModel.update: "rebase"`, ask before rebasing a published branch, then ask separately before
+Merging the base into the branch rewrites nothing and needs no ask of its own. Where the branch's update is `"rebase"`
+(`branchModel.updates`, else `branchModel.update`), ask before rebasing a published branch, then ask separately before
 each force push, naming the remote commits it replaces. This overrides automatic push/rebase
 instructions below, including CI fixes, stack updates and `pr-later` backups. Follow
 [the approval procedure](../../docs/outbound-approval.md).
@@ -44,7 +44,8 @@ procedure keeps each phase small and keeps its deviations visible.
   the freshness gate to start a phase** — it runs twice per change, at Stage 0 and again before
   the push ([pre-push-gates](../pre-push-gates/SKILL.md)), which is where a base that moved while
   you were building gets caught. Either checkpoint that finds the branch stale brings it up to
-  date then and there, by you, not the person: a merge from the base, by default
+  date then and there, by you, not the person: a merge from the base, by default, or a rebase
+  where the branch's `branchModel.updates` entry (else `branchModel.update`) says so
   ([how](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), or, when the person said to
   skip that, `--as-is` and one line saying how far behind it is
   ([as it stands](../pre-push-gates/SKILL.md#work-on-it-as-it-stands)).

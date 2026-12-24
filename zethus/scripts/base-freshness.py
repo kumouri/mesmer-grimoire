@@ -47,14 +47,24 @@ the one that finds the child stale. Three things about the links above are repor
   branch is deleted.
 
 The report names the **merge-base**, the commit every diff, research note and PR body should be
-taken against, and whether the branch was rewritten since it was last pushed (a rebase: the PR body
-must say so). Neither affects the exit code. After a merge from the base the merge-base is the
-base's tip, so ``git diff <remote>/<base>...HEAD`` still shows only this branch's change.
+taken against, and what the push will be, from the branch's pushed copy (the ``upstream`` line):
+contained in HEAD (a plain push); holding commits **pushed from elsewhere** that this checkout's
+branch never held, a teammate's on a shared branch (merge them in, then a plain push: never pushed
+over); or **rewritten** here (a force push under ``"rebase"``, with its approval; under ``"merge"``,
+which never rewrites, the person decides). None of it affects the exit code. After a merge from the
+base the merge-base is the base's tip, so ``git diff <remote>/<base>...HEAD`` still shows only this
+branch's change, and the ``ahead`` line says how many of the branch's commits are merges.
 
-**How a stale branch is brought up to date** is ``branchModel.update``: ``"merge"`` (default:
-``git merge <remote>/<base>`` into the branch, a merge commit, so nothing is rewritten and the push
-after it is a plain one) or ``"rebase"`` (the branch is rebased onto the base, and a published one
-then needs a force push). It is the same in every style.
+**How a stale branch is brought up to date** is a setting per branch, the same in every style:
+``"merge"`` (``git merge <remote>/<base>`` into the branch, a merge commit, so nothing is rewritten
+and the push after it is a plain one) or ``"rebase"`` (the branch is rebased onto the base, and a
+published one then needs a force push). ``branchModel.updates`` maps a branch name or glob to one of
+them, resolved as ``branchModel.bases`` is; else ``branchModel.update``, the repository's; else
+``"merge"``. Merge is the default because the kit can't see who has built on a branch: merging the
+base in leaves every branch on top of it valid, a teammate's included, where a rebase makes each of
+them redo its own. Under ``"rebase"`` the STALE plan names what it can see is built on the branch (a
+``branchModel.bases`` entry that names it, a remote branch holding its pushed tip), and the merge
+commits a rebase would drop with their conflict resolutions.
 
 ``branchModel.style`` says how branches and PRs are laid out, and no longer decides how a stale
 branch is updated: ``"branch-per-change"`` (default: a new branch per change, cut from the freshly
@@ -171,7 +181,11 @@ class Freshness:
     parents: list[str] = field(default_factory=list)     # "origin/p is n behind origin/q"
     onto: str | None = None          # rebase --onto <ref> <this>: replay only this branch's commits
     onto_why: str = ""               # what made a plain rebase wrong (rewritten or merged parent)
-    update: str = DEFAULT_UPDATE     # branchModel.update: "merge" (default) or "rebase"
+    update: str = DEFAULT_UPDATE     # this branch's update: "merge" (default) or "rebase"
+    update_why: str = ""             # which setting chose it (see update_for)
+    own_merges: int = 0              # merge commits in <ref>..HEAD: earlier updates, say
+    foreign: int = 0                 # upstream commits pushed from elsewhere that HEAD lacks
+    built_on: list[str] = field(default_factory=list)    # branches built on this one (rebase only)
 
     @property
     def stale(self) -> bool:
@@ -205,6 +219,7 @@ def branch_model(config: dict) -> tuple[str, int]:
         raise UsageError(f"branchModel.maxBehind must be a whole number >= 0; got {max_behind!r}")
     bases_map(config)
     update_mode(config)
+    updates_map(config)
     return style, max_behind
 
 
@@ -219,6 +234,39 @@ def update_mode(config: dict) -> str:
     if mode not in UPDATES:
         raise UsageError(f"branchModel.update must be one of {', '.join(UPDATES)}; got {mode!r}")
     return mode
+
+
+def updates_map(config: dict) -> dict[str, str]:
+    """``branchModel.updates``, validated: branch name or glob -> ``"merge"`` or ``"rebase"``."""
+    updates = cfg(config, "branchModel.updates", {})
+    if updates is None:
+        return {}
+    if not isinstance(updates, dict):
+        raise UsageError("branchModel.updates must be an object mapping a branch name or glob to "
+                         f"\"merge\" or \"rebase\"; got {type(updates).__name__}")
+    for key, value in updates.items():
+        if not key.strip() or value not in UPDATES:
+            raise UsageError("every branchModel.updates entry maps a non-empty branch name or glob "
+                             f"to one of {', '.join(UPDATES)}; got {key!r}: {value!r}")
+    return {k.strip(): v for k, v in updates.items()}
+
+
+def update_for(config: dict, branch: str, log=_quiet) -> tuple[str, str]:
+    """``(mode, why)``: how ``branch`` is brought up to date, most specific setting first.
+
+    1. ``branchModel.updates``, resolved like ``branchModel.bases`` (exact name, then the most
+       specific glob, a tie between different values an error);
+    2. ``branchModel.update``, the repository's setting;
+    3. ``"merge"``. Merging is the default for every branch because the kit can't see who has built
+       on a branch: a merge leaves every branch on top of it valid, and a rebase that guessed wrong
+       makes each of them redo theirs (``docs/base-freshness-cadence.md``, amendment of 2026-12-24).
+    """
+    hit = _match(branch, updates_map(config), "updates", log) if branch else None
+    if hit:
+        return hit
+    if cfg(config, "branchModel.update") is not None:
+        return update_mode(config), "branchModel.update"
+    return DEFAULT_UPDATE, "the default (no branchModel.updates entry or branchModel.update)"
 
 
 def bases_map(config: dict) -> dict[str, str]:
@@ -246,33 +294,45 @@ def _literal(pattern: str) -> int:
 
 def match_base(branch: str, bases: dict[str, str], log=_quiet) -> tuple[str, str] | None:
     """``(base, why)`` from the map for ``branch``, most specific entry first; ``None`` if none."""
-    if branch in bases and bases[branch] != branch:
-        log(f"  bases: {branch!r} is an exact entry -> {bases[branch]!r}")
-        return bases[branch], f"branchModel.bases[{branch!r}] (exact name)"
+    return _match(branch, bases, "bases", log, skip_self=True)
+
+
+def _match(branch: str, table: dict[str, str], key: str, log, *, skip_self: bool = False
+           ) -> tuple[str, str] | None:
+    """``(value, why)`` from a ``branchModel.<key>`` map of branch name or glob to a value.
+
+    An exact name beats every glob; among globs the one with the most literal characters wins, and
+    a tie between the best two that give different values is a usage error, never a guess. With
+    ``skip_self``, an entry whose value is the branch itself is skipped (a branch is not its own
+    base). ``branchModel.bases`` and ``branchModel.updates`` both resolve this way."""
+    if branch in table and not (skip_self and table[branch] == branch):
+        log(f"  {key}: {branch!r} is an exact entry -> {table[branch]!r}")
+        return table[branch], f"branchModel.{key}[{branch!r}] (exact name)"
     hits = []
-    for pattern, base in bases.items():
+    for pattern, value in table.items():
         if not _GLOB_RE.search(pattern):
             continue
         if not fnmatch.fnmatchcase(branch, pattern):
-            log(f"  bases: {pattern!r} doesn't match {branch!r}")
+            log(f"  {key}: {pattern!r} doesn't match {branch!r}")
             continue
-        if base == branch:
-            log(f"  bases: {pattern!r} matches {branch!r} but names it as its own base: skipped")
+        if skip_self and value == branch:
+            log(f"  {key}: {pattern!r} matches {branch!r} but names it as its own base: skipped")
             continue
-        log(f"  bases: {pattern!r} matches {branch!r} -> {base!r} ({_literal(pattern)} literal "
+        log(f"  {key}: {pattern!r} matches {branch!r} -> {value!r} ({_literal(pattern)} literal "
             "characters)")
-        hits.append((_literal(pattern), pattern, base))
+        hits.append((_literal(pattern), pattern, value))
     if not hits:
         return None
     hits.sort(key=lambda h: -h[0])
     if len(hits) > 1 and hits[0][0] == hits[1][0] and hits[0][2] != hits[1][2]:
-        raise UsageError(f"branch {branch!r} matches branchModel.bases {hits[0][1]!r} and "
+        what = "bases" if key == "bases" else "values"
+        raise UsageError(f"branch {branch!r} matches branchModel.{key} {hits[0][1]!r} and "
                          f"{hits[1][1]!r} equally ({hits[0][0]} literal characters each), and they "
-                         "name different bases. Add an exact entry for it, or make one glob more "
+                         f"name different {what}. Add an exact entry for it, or make one glob more "
                          "specific.")
-    score, pattern, base = hits[0]
+    score, pattern, value = hits[0]
     others = f", most specific of {len(hits)} matches" if len(hits) > 1 else ""
-    return base, f"branchModel.bases[{pattern!r}] (glob{others})"
+    return value, f"branchModel.{key}[{pattern!r}] (glob{others})"
 
 
 def resolve_base(repo: Path, remote: str, explicit: str | None) -> str:
@@ -416,10 +476,10 @@ def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None 
     if _git_out(repo, "rev-parse", "--git-dir") is None:
         raise UsageError("not a git repository (or git is not installed)")
     style, cfg_max = branch_model(config)
-    update = update_mode(config)
     if max_behind is not None and max_behind < 0:
         raise UsageError("--max-behind must be >= 0")
     branch = current_branch(repo)
+    update, update_why = update_for(config, branch, log)
     log(f"check: branch {branch or 'HEAD (detached)'} style={style} update={update} maxBehind="
         f"{cfg_max if max_behind is None else max_behind}"
         + ("" if max_behind is None else " (--max-behind)"))
@@ -446,21 +506,65 @@ def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None 
         log(f"  fork point with {ref}: {(fork or 'none (no reflog)')[:12]}"
             + (" — rewritten since this branch forked from it" if onto else ""))
 
+    own_merges = int(_git_out(repo, "rev-list", "--count", "--merges", f"{ref}..HEAD") or 0)
     upstream = _git_out(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-    rewritten = None
+    rewritten, foreign = None, 0
     if upstream and upstream != ref:
         proc = git(repo, "merge-base", "--is-ancestor", upstream, "HEAD")
         rewritten = None if proc is None else proc.returncode == 1
+        if rewritten:
+            foreign = pushed_elsewhere(repo, branch, upstream, log)
     else:
         upstream = None
+    built_on = (_built_on(repo, remote, branch, upstream, choice, config, log)
+                if update == "rebase" else [])
     result = Freshness(style, choice.base, ref, behind, ahead,
                        cfg_max if max_behind is None else max_behind,
                        merge_base, upstream, rewritten, why=choice.why, chain=choice.names,
                        retargets=choice.retargets, parents=_parents(repo, remote, choice, log),
-                       onto=onto, onto_why=onto_why, update=update)
-    log(f"  counts: behind {behind} ahead {ahead} merge-base {merge_base[:12] or 'none'} "
-        f"upstream {upstream or 'none'} rewritten {rewritten}")
+                       onto=onto, onto_why=onto_why, update=update, update_why=update_why,
+                       own_merges=own_merges, foreign=foreign, built_on=built_on)
+    log(f"  counts: behind {behind} ahead {ahead} (merges {own_merges}) merge-base "
+        f"{merge_base[:12] or 'none'} upstream {upstream or 'none'} rewritten {rewritten} "
+        f"pushed-elsewhere {foreign} update {update} ({update_why})"
+        + (f" built-on {', '.join(built_on)}" if built_on else ""))
     return result
+
+
+def pushed_elsewhere(repo: Path, branch: str, upstream: str, log=_quiet) -> int:
+    """Commits on ``upstream`` that HEAD lacks and this checkout's branch never held.
+
+    A commit the local branch once held (its reflog) and no longer does was rewritten or reset away
+    here. One it never held was pushed from elsewhere: a teammate's, on a shared branch, or yours
+    from another checkout. Those must be merged in, never pushed over. With no reflog to read every
+    such commit counts as pushed from elsewhere, the reading that never suggests a force push."""
+    held = _git_out(repo, "reflog", "show", "--format=%H", "-n", "200", f"refs/heads/{branch}"
+                    ) if branch else None
+    shas = sorted(set((held or "").split()))
+    count = _git_out(repo, "rev-list", "--count", upstream, "--not", "HEAD", *shas)
+    log(f"  upstream {upstream}: {count or '?'} commit(s) pushed from elsewhere "
+        f"({len(shas)} reflog entries read)")
+    return int(count) if count else 0
+
+
+def _built_on(repo: Path, remote: str, branch: str, upstream: str | None, choice: BaseChoice,
+              config: dict, log=_quiet) -> list[str]:
+    """Branches built on this one: a rebase of it makes each of them redo its own.
+
+    Two kinds of evidence: a ``branchModel.bases`` entry that names this branch as a base, and a
+    remote branch, other than this one and the bases above it, that holds this branch's pushed tip.
+    """
+    if not branch:
+        return []
+    found = [f"branchModel.bases[{key!r}]" for key, base in bases_map(config).items()
+             if base == branch]
+    if upstream:
+        skip = {upstream, f"{remote}/HEAD", remote} | {f"{remote}/{name}" for name in choice.names}
+        refs = _git_out(repo, "for-each-ref", "--format=%(refname:short)",
+                        f"--contains={upstream}", f"refs/remotes/{remote}") or ""
+        found += [ref for ref in refs.split() if ref not in skip]
+    log(f"  built on {branch}: {', '.join(found) or 'nothing found'}")
+    return found
 
 
 def _chain_lines(f: Freshness) -> list[str]:
@@ -476,17 +580,16 @@ def report(f: Freshness, fetched: bool, *, as_is: bool = False) -> list[str]:
         f"base freshness · style {f.style} · update {f.update} · base {f.ref}"
         + ("" if fetched else " (NOT fetched: as of the last fetch)"),
         *_chain_lines(f),
+        *([f"  update   {f.update}, from {f.update_why}"] if f.update_why else []),
         f"  behind   {f.behind} commit(s) in HEAD..{f.ref} (allowed: {f.max_behind})",
-        f"  ahead    {f.ahead} commit(s) of your own",
+        f"  ahead    {f.ahead} commit(s) of your own"
+        + (f" ({f.own_merges} of them merge commits; git log --no-merges lists the rest)"
+           if f.own_merges else ""),
         f"  diff base (merge-base) {f.merge_base[:12] or 'none'}"
         f" — diff, research and PR bodies against this, e.g. git diff {f.ref}...HEAD",
     ]
     if f.upstream is not None:
-        where = ("the spec's As built list (no PR is open)" if f.style == "pr-later"
-                 else "the PR")
-        state = (f"rewritten since the last push: ask for specific force-push approval, then push with --force-with-lease and say in {where} "
-                 "that it was rebased" if f.rewritten else "contained in HEAD: a plain push")
-        lines.append(f"  upstream {f.upstream} — {state}")
+        lines.append(f"  upstream {f.upstream} — {upstream_state(f)}")
     for parent in f.parents:
         lines.append(f"  parent   {parent} — not gated here: updating this branch can't fix it. "
                      "Say so in the report and PR body; it is synced at its own checkpoints, or now "
@@ -513,6 +616,33 @@ def report(f: Freshness, fetched: bool, *, as_is: bool = False) -> list[str]:
     else:
         lines.append(f"FRESH — HEAD is within {f.max_behind} commit(s) of {f.ref}.")
     return lines
+
+
+def upstream_state(f: Freshness) -> str:
+    """What the push looks like, given the branch's pushed copy. Only a rebase update forces one.
+
+    - **Contained** in HEAD (a merge only adds to history): a plain push.
+    - **Pushed from elsewhere** (:func:`pushed_elsewhere`): merge those commits in first, then a
+      plain push. Whatever the update, never push over them.
+    - **Rewritten here**, under ``"rebase"``: the force push that update brings, with its approval.
+    - **Rewritten here**, under ``"merge"``: a merge never does that, so something else did (an
+      amend, a reset, a rebase). No force push on the agent's own: the person decides.
+    """
+    where = "the spec's As built list (no PR is open)" if f.style == "pr-later" else "the PR"
+    if not f.rewritten:
+        return "contained in HEAD: a plain push"
+    if f.foreign:
+        return (f"has {f.foreign} commit(s) pushed from elsewhere that HEAD lacks (a teammate's, or "
+                f"yours from another checkout): merge them in first, git merge {f.upstream}, then "
+                "a plain push. Never push over them: a force push deletes them, and git pull "
+                "--rebase rewrites this branch")
+    if f.update == "rebase":
+        return (f"rewritten since the last push: ask for specific force-push approval, then push "
+                f"with --force-with-lease and say in {where} that it was rebased")
+    return (f"rewritten since the last push, though this branch updates by merge, which never "
+            f"rewrites: an amend, a reset or a rebase did it. Don't force-push on your own. Ask the "
+            f"person, naming the remote commits a force push would replace, and offer to bring them "
+            f"back with git merge {f.upstream} so the push is a plain one")
 
 
 def as_is_line(f: Freshness) -> str:
@@ -561,7 +691,20 @@ def _rebase_plan(f: Freshness) -> list[str]:
         how = (f"rebase onto {f.ref}{onto} (a stack from its top with --update-refs), or cut a "
                f"fresh branch from it and move the work across; resolve any conflicts, re-run "
                f"base-freshness to confirm, and re-run the gates if work was already written")
-    return ["Approval wall (branchModel.update is \"rebase\"): ask before rebasing any published branch; ask separately before every push, naming remote commits replaced for a force push.",
+    setting = f.update_why.split(" (", 1)[0] if f.update_why else "branchModel.update"
+    lines = [f"Approval wall ({setting} is \"rebase\"): ask before rebasing any published branch; ask separately before every push, naming remote commits replaced for a force push."]
+    if f.built_on:
+        lines.append(f"  built on {', '.join(f.built_on)}: rebasing this branch makes every branch "
+                     "built on it redo its own, a teammate's included, where a merge leaves them "
+                     "all valid. Name them in the rebase question and recommend a merge this time; "
+                     "a branchModel.updates entry of \"merge\" for this branch makes that its "
+                     "setting.")
+    if f.own_merges:
+        lines.append(f"  merges   this branch holds {f.own_merges} merge commit(s), from earlier "
+                     "updates. A rebase drops them and keeps none of their conflict resolutions, "
+                     "so those conflicts can come back commit by commit: resolve them as the merges "
+                     "did (git show --cc <merge> shows how), or merge this time instead.")
+    return lines + [
         f"STALE — {f.behind} commit(s) behind {f.ref}. Bringing the branch up to date now, before "
         f"any other work: {how}.",
         "  then carry on. Stop at each approval wall, and for a conflict the spec and the diff can't settle: name the "
@@ -596,13 +739,17 @@ def merge_base_report(f: Freshness, fetched: bool) -> list[str]:
     ]
 
 
-def base_for_report(choice: BaseChoice, remote: str, fetched: bool) -> list[str]:
-    """The base a branch of this name gets: what to cut it from and what its PR targets."""
+def base_for_report(choice: BaseChoice, remote: str, fetched: bool,
+                    update: tuple[str, str] | None = None) -> list[str]:
+    """The base a branch of this name gets: what to cut it from, what its PR targets, and how it
+    is brought up to date (``update``: ``(mode, why)`` from :func:`update_for`)."""
     lines = [f"base for {choice.branch}: {remote}/{choice.base}"
              + ("" if fetched else " (NOT fetched: as of the last fetch)"),
              f"  why      {choice.why}"]
     if len(choice.names) > 2 or choice.retargets:
         lines.append("  chain    " + " → ".join(choice.names))
+    if update:
+        lines.append(f"  update   {update[0]}, from {update[1]}")
     lines += [f"  cut it from {remote}/{choice.base} (a stacked phase: the previous phase's "
               f"branch); its PR targets {choice.base}",
               "  no gate: this is --base-for; freshness is checked at Stage 0 and before the push."]
@@ -690,7 +837,8 @@ def _run(args, log: RunLog) -> int:
             else:
                 choice = choose_base(repo, args.remote, config, args.base_for, online=fetched,
                                      log=log)
-            print("\n".join(base_for_report(choice, args.remote, fetched)))
+            print("\n".join(base_for_report(choice, args.remote, fetched,
+                                            update_for(config, args.base_for, log))))
             return 0
         result = check(repo, config, remote=args.remote, base=args.base,
                        max_behind=args.max_behind, online=fetched, log=log)

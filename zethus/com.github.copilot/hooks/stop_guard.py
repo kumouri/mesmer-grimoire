@@ -661,8 +661,9 @@ def refusal(reply: str, rule: str, labor: str, seen: int) -> str:
                   "bottom-up, each phase branch merging the one below), resolve any conflicts keeping "
                   "both sides' intent, re-run base-freshness until it reports FRESH, re-run the gates "
                   "if work was already written, and push as usual: nothing is rewritten, so no force "
-                  "push. Under branchModel.update \"rebase\", ask before rebasing a published branch "
-                  "and before the --force-with-lease push. Then carry on. Stop only if the fetch fails, "
+                  "push. Where this branch's update is \"rebase\" (branchModel.updates, else "
+                  "branchModel.update; base-freshness names it), ask before rebasing a published "
+                  "branch and before the --force-with-lease push. Then carry on. Stop only if the fetch fails, "
                   "or a conflict needs a decision the spec and the diff can't make; then name the hunk "
                   "and why, with the merge paused cleanly or aborted. If the person said to work on the "
                   "branch as it stands, say how far behind it is in one line and carry on. The steps "
@@ -727,7 +728,7 @@ def decide_prompt(event: dict, reply: str | None = None) -> tuple[str, str]:
         return context(
             "Zethus: your last turn stopped for a stale base, which is not a stop. Unless this "
             "message is a question, or says to work on the branch as it stands, bring the branch up "
-            "to date yourself first: git merge origin/<base> (under branchModel.update \"rebase\", "
+            "to date yourself first: git merge origin/<base> (where its update is \"rebase\", "
             "ask before a published rebase) (pre-push-gates, \"Bring a stale branch up to date\"), "
             "re-run base-freshness and the gates, then carry on."), "remind:stale-base"
     labor, labor_name = labor_rule(reply)

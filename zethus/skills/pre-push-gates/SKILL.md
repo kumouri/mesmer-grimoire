@@ -11,7 +11,8 @@ description: Run every lint, build and test gate CI would run, locally on the wo
 The push question names the branch, remote, commits going up and gate result; recommend
 **Push** when green, and offer **Hold**. One answer covers one push, including retries.
 Merging the base into the branch rewrites nothing, so it needs no ask of its own; the push after
-it is an ordinary push. Under `branchModel.update: "rebase"`, ask before rebasing a published
+it is an ordinary push. Where the branch's update is `"rebase"`
+(`branchModel.updates`, else `branchModel.update`), ask before rebasing a published
 branch, then ask separately before each force push, naming the remote commits it replaces. This
 overrides automatic push/rebase instructions below, including CI fixes, stack updates and
 `pr-later` backups. Follow [the approval procedure](../../docs/outbound-approval.md).
@@ -86,9 +87,14 @@ person's ([why](../../docs/base-freshness-cadence.md#amendment-2026-12-09-merge-
 base, the one the report names with its `why` line: the default base, or a long-lived parent from
 `branchModel.bases` ([per-branch bases](../../docs/per-branch-bases.md)).
 
-**How is `branchModel.update`, in every style:** `"merge"` (the default, and what an install with no
-such key gets, whatever its `branchModel.style`) or `"rebase"`. A merge rewrites no history, so it
-needs no approval of its own and no force push; the push after it is an ordinary push.
+**How is a setting per branch, the same in every style:** `"merge"` or `"rebase"`. The branch's
+`branchModel.updates` entry decides (a name or glob, resolved like `branchModel.bases`), else the
+repository's `branchModel.update`, else `"merge"`. The report's `update` line names the one that
+applied. Merge is the default because you can't see who has built on a branch: a merge leaves every
+branch on top of it valid, a teammate's included, where a rebase makes each of them redo its own
+([why](../../docs/base-freshness-cadence.md#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)).
+A merge rewrites no history, so it needs no approval of its own and never a force push; the push
+after it is an ordinary push.
 
 1. **Keep uncommitted work safe.** `git stash push --include-untracked`, and `git stash pop` after
    the update. A pop that conflicts is resolved like any other conflict (step 3).
@@ -101,8 +107,22 @@ needs no approval of its own and no force push; the push after it is an ordinary
    | `rebase` | one branch | Ask first if it is published, naming the remote tips and commits that would be rewritten; no answer means no rebase. Then `git rebase origin/<base>`, or, when replaying commits one by one is the messier route, keep the old tip (`git branch <branch>-pre-rebase`), `git switch -C <branch> origin/<base>`, and `git cherry-pick <old merge-base>..<branch>-pre-rebase`; delete the kept tip once step 6 is green |
    | `rebase` | a stack of phase branches | Ask first, naming every published branch in the stack. Then, from the top of the stack, `git rebase --update-refs origin/<base>`, which moves every phase branch in one go |
 
-   Two report lines change these commands:
+   These report lines change these commands:
 
+   - **`upstream`**, the branch's pushed copy. *Contained in HEAD*: a plain push. *Has N
+     commit(s) pushed from elsewhere*: a teammate pushed to this shared branch, or you did from
+     another checkout. Merge them in first, `git merge origin/<branch>`, then push plainly, in
+     either mode. Never push over them, and never `git pull --rebase` (the approval hook holds it
+     as a rebase): it rewrites this branch and replays the commits its merges brought in as copies.
+     *Rewritten since the last push*: under `rebase`, the force push of step 7; under `merge`, which
+     never rewrites, something else did (an amend, a reset). Ask the person, naming the remote
+     commits a force push would replace, and offer to merge them back instead.
+   - **`built on`** (under `rebase`): a `branchModel.bases` entry or a remote branch is built on this
+     one, so rebasing it makes each of them redo its own. Name them in the rebase question and
+     recommend merging this time.
+   - **`merges`** (under `rebase`): the branch holds merge commits from earlier updates. A rebase
+     drops them and keeps none of their conflict resolutions, so those conflicts can come back
+     commit by commit: resolve them as the merges did (`git show --cc <merge>`), or merge instead.
    - **`onto`**: the base was rewritten since this branch forked from it (someone rebased it), or
      the branch was retargeted past a parent that merged away. Under `merge`, the merge brings the
      base in as it is now: where only the old and new copies of the same commits differ, keep the
@@ -140,7 +160,9 @@ needs no approval of its own and no force push; the push after it is an ordinary
    which after a merge is the base's tip, so `git diff origin/<base>...HEAD` is still only this
    change.
 7. **Push as usual, and say what came in.** After a merge the branch's history only grew, so the
-   push is a plain one, behind the ordinary push approval. The PR body says the base was merged in
+   push is a plain one, behind the ordinary push approval. A branch that updates by merge is never
+   force-pushed by you: if a plain push is refused, the remote copy moved, so fetch, merge it in,
+   and push again. The PR body says the base was merged in
    and which conflicts you resolved and how ([zethus-pr-description](../zethus-pr-description/SKILL.md)).
    Under `rebase`, a branch that was already pushed has been rewritten: ask for that specific force
    push, push it (each branch of a stack) with `git push --force-with-lease`, never a plain
@@ -182,7 +204,8 @@ fresh at its own branch's checkpoints:
 Syncing a parent, when it is worked on or the person says to, is the same update as any branch:
 `git merge origin/<its base>` on the parent, then a plain push. Nothing is rewritten, so branches
 other people built on it are safe, and each child is behind its parent at its next checkpoint and
-merges it in as usual. Under `rebase`, and only for a parent that is yours alone:
+merges it in as usual: the commits each child was built on are still in the parent, so no child
+needs `--onto` or a rewrite. Under `rebase`, and only for a parent that is yours alone:
 `git rebase --update-refs origin/<its base>` from the top of the children checked out here, then
 `git push --force-with-lease` for each branch, after the approvals above; a child not checked out
 here prints `onto` at its next checkpoint and rebases with `--onto`. The gates run on the parent

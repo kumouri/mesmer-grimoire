@@ -104,8 +104,10 @@ or ask. Never guess one.
   before doing anything else, and carry on: `git merge origin/<base>` into it (a stack bottom-up,
   each phase branch merging the one below), resolve any conflicts keeping both sides' intent,
   re-run the check and, if work was already written, the gates. A merge rewrites nothing, so it
-  needs no approval and no force push; the push after it is an ordinary one. Only
-  `branchModel.update: "rebase"` rebases instead, in any style, with its approval walls. Never hand
+  needs no approval and no force push; the push after it is an ordinary one. Only a branch whose
+  `branchModel.updates` entry (else `branchModel.update`) is `"rebase"` rebases instead, with its
+  approval walls. Commits someone else pushed to the branch are merged in, never pushed over or
+  pulled with `--rebase`. Never hand
   the update to the person. Besides approval walls, stop when the fetch still fails after you have
   retried and diagnosed it (then name the credential or access it needs), or when a conflict
   needs a decision the spec and the diff can't make; then name the hunk and why, with the merge
