@@ -18,7 +18,9 @@ of scheduler: recover the dependency and calendar rules; only where those rules 
 1. **Get the job-definition export**, not a description of the schedule. For Control-M, this is the
    Control-M/EM bulk export (`<DEFTABLE><FOLDER><JOB>…</FOLDER></DEFTABLE>`, with `<INCOND>`/
    `<OUTCOND>` recording dependencies). For a plain crontab, the crontab file itself.
-2. **Run the reader:**
+2. **Run the reader** (Control-M exports only; there is no crontab script yet, so read a crontab
+   by hand, per [`recover-business-rules`](../recover-business-rules/SKILL.md), and apply steps
+   3-5 the same way):
 
    ```bash
    python <kit root>/scripts/control-m-reader.py --export path/to/export.xml \
@@ -36,7 +38,7 @@ of scheduler: recover the dependency and calendar rules; only where those rules 
    first yourself before asking: compare the cycle's `<INCOND>`/`<OUTCOND>` names with that
    convention, and re-run with the corrected reading if it was misread. A cycle that survives is the
    person's call, not a silent pick: ask with the cycle, the evidence and your recommended order.
-4. **Every calendar attribute (`WDAYS`, `MONTHS`, `TIME`, `CONFCAL`) is a scheduling rule,** not
+4. **Every calendar attribute (`DAYS`, `WDAYS`, `MONTHS`, `TIME`, `CONFCAL`) is a scheduling rule,** not
    metadata to skip — "the nightly run skips weekends" only survives modernization if it's written
    down. Cite it into the constitution's **Scheduling / invocation contract** row.
 5. **Also record the environment a wrapper sets up before the real job runs,** if the export or an

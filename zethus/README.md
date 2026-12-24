@@ -14,7 +14,8 @@ Nothing in it is specific to one organization.
 
 ## The procedure
 
-Every push and PR creation waits for its own question-tool approval. Force pushes
+Every push and PR creation waits for its own approval, asked with the question tool (in a session
+with none, asked in chat, and acted on only at your explicit yes). Force pushes
 (including leases) require explicit approval naming the remote commits replaced;
 rebasing a published branch (under `branchModel.update: "rebase"`) requires approval before
 rewriting. Merging the base into the branch rewrites nothing, so it needs no approval of its own.
@@ -70,8 +71,8 @@ same turn, and every stage's skill names that next action. That includes the ste
 where recording the ADRs and checking those doc edits finish Stage 2 and Phase 0 starts. It ends a
 turn only at a listed stop: an approval wall (sign-off, a decision, a merge), a question it can't
 answer with a citation, a failed fetch or a merge conflict it can't decide, a failure it couldn't
-resolve, a refusal, a question answered, or the goal complete. A stale base is brought up to date
-by the agent, by merging the base in, or left as it stands when you say so. Nor is any job it can do with its own tools: it runs,
+resolve, a refusal, a question answered, or the goal complete. A stale base isn't a stop: the
+agent brings it up to date by merging the base in, or leaves it as it stands when you say so. Nor is any job it can do with its own tools: it runs,
 installs, regenerates and fixes those itself, red CI on its own PR included, and stops for you only
 at what only you can give, named exactly ([do the work yourself](docs/do-the-work-yourself.md)). A finished phase, a commit or a green gate is progress, not a stop: it keeps
 going through everything it can do, gathers every wall it reached and presents them together, and
@@ -245,19 +246,19 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`skills/docs-sync-check`](skills/docs-sync-check/SKILL.md) | `.github/skills/` | Fix the docs that describe the changed code in the same PR, in place. Leave every other doc alone. |
 | [`templates/spec-full.md`](templates/spec-full.md) · [`spec-minimum.md`](templates/spec-minimum.md) | `.github/zethus/templates/` | Both spec shapes. The minimum spec's headings are a strict subset of the full spec's, so promoting one only adds sections. A test enforces this. |
 | [`templates/adr.md`](templates/adr.md) | `.github/zethus/templates/` | The ADR record: a field table (including *Deciders*, *Recorded by* and *Enforced where*), decision, context, options, consequences. |
-| [`templates/pr.md`](templates/pr.md) | `.github/zethus/templates/` | The PR body: What · Why · Changes · Evidence · What was not checked · deferrals · decisions · docs · AI assistance. |
+| [`templates/pr.md`](templates/pr.md) | `.github/zethus/templates/` | The PR body: What · Why · Changes · Evidence · Phase -1 and gates pulled forward · What was not checked · deferrals · decisions · docs · AI assistance. |
 | [`scripts/run-local-gates.py`](scripts/run-local-gates.py) | `.github/zethus/scripts/` | Discovers and runs lint/build/test, then prints a PASS/FAIL/SKIP table and an explicit verdict. Prefers a repo's `mvnw`/`gradlew` wrapper; on Windows a bare `mvn` or `./mvnw` resolves to `mvn.cmd`/`mvnw.cmd` through `PATHEXT`. Exit codes: `0` full green · `1` red · `3` green but incomplete · `4` green except a gate the signed-off spec lets stay red (`push-red`) · `2` nothing to run. |
 | [`scripts/gate-remediation-check.py`](scripts/gate-remediation-check.py) | `.github/zethus/scripts/` | Checks a spec's **Gate remediation** section: present (`None — …` counts), not `None` beside a phase that reads like gate remediation, rulings readable, none `PENDING` once the spec is signed off. Also its **Pre-existing gate failures** section (Phase -1): present in a draft, each row `fix` or `ask`, each `ask` with a Gate remediation row for `Phase -1`, a Phase -1 row when there is anything to fix. [`scripts/_gate_rulings.py`](scripts/_gate_rulings.py) is the parser `run-local-gates` shares. Exit `1` on problems. |
-| [`scripts/baseline-gates.py`](scripts/baseline-gates.py) | `.github/zethus/scripts/` | [Phase -1](docs/phase-minus-one.md). `survey`: runs every gate `run-local-gates` would, on a tree with no tracked changes, and records each failure's gate, file and rule (checkstyle, ruff, flake8, ESLint, javac and `git diff --check` shapes; a failure it can't place is kept as one row). All green prints one line. The record is `baseline-gates.json` in a `zethus` folder of the worktree's git directory, never committed. `scope`: fails if Phase -1 changed a file no finding names (beyond the spec and `--also`), or a layout-only file beyond whitespace. Logs to `~/.copilot/zethus/logs/baseline-gates.log`. Exit codes: `0` green or in scope · `1` red base or out of scope · `2` usage error (tracked changes, no gates, no record) · `3` survey incomplete. |
-| [`scripts/base-freshness.py`](scripts/base-freshness.py) | `.github/zethus/scripts/` | Fetches, picks the branch's base (`branchModel.bases`, else `branchModel.base`; [Per-branch bases](#per-branch-bases)), counts the commits in `HEAD..origin/<base>`, and reports STALE if there are more than `branchModel.maxBehind`, saying what the agent does next: it brings the branch up to date itself before any other work, by merging `origin/<base>` in unless `branchModel.update` is `"rebase"` ([how](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). `--as-is`, when you said to skip the update, says in one line how far behind the branch is and exits 0. Prints the merge-base to diff against, and whether the branch was rewritten since its last push. The agent runs it at **two** points: Stage 0 (Orient) and immediately before the push (`pre-push-gates`) — see [Branch models](#branch-models). `--merge-base-only` prints the merge-base alone and always exits 0, for a stage that needs a diff base and must not be stopped; `--base-for <branch>` prints the base a branch gets, and also never gates. It logs which base it chose and why to `~/.copilot/zethus/logs/base-freshness.log`. Exit codes: `0` fresh, or `--as-is` · `1` stale, the agent brings the branch up to date first · `2` usage error · `3` no answer (the fetch failed), which is a stop. |
+| [`scripts/baseline-gates.py`](scripts/baseline-gates.py) | `.github/zethus/scripts/` | [Phase -1](docs/phase-minus-one.md). `survey`: runs every gate `run-local-gates` would, on a tree with no tracked changes, and records each failure's gate, file and rule (checkstyle, ruff, flake8, ESLint, javac and `git diff --check` shapes; a failure it can't place is kept as one row). All green prints one line. The record is `baseline-gates.json` in a `zethus` folder of the worktree's git directory, never committed. `scope`: fails if Phase -1 changed a file no finding names (beyond the spec and `--also`), or a layout-only file beyond whitespace; after a merge from the base, only the branch's own changes count, not the files the base brought in. Logs to `~/.copilot/zethus/logs/baseline-gates.log`. Exit codes: `0` green or in scope · `1` red base or out of scope · `2` usage error (tracked changes, no gates, no record) · `3` survey incomplete. |
+| [`scripts/base-freshness.py`](scripts/base-freshness.py) | `.github/zethus/scripts/` | Fetches, picks the branch's base (`branchModel.bases`, else `branchModel.base`; [Per-branch bases](#per-branch-bases)), counts the commits in `HEAD..origin/<base>`, and reports STALE if there are more than `branchModel.maxBehind`, saying what the agent does next: it brings the branch up to date itself before any other work, by merging `origin/<base>` in unless `branchModel.update` is `"rebase"` ([how](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). `--as-is`, when you said to skip the update, says in one line how far behind the branch is and exits 0. Prints the merge-base to diff against, and whether the branch was rewritten since its last push. The agent runs it at **two** points: Stage 0 (Orient) and immediately before the push (`pre-push-gates`) — see [Branch models](#branch-models). `--merge-base-only` prints the merge-base alone and exits 0 whatever the branch's freshness (only a usage error is non-zero), for a stage that needs a diff base and must not be stopped; `--base-for <branch>` prints the base a branch gets, and also never gates. It logs which base it chose and why to `~/.copilot/zethus/logs/base-freshness.log`. Exit codes: `0` fresh, or `--as-is` · `1` stale, the agent brings the branch up to date first · `2` usage error · `3` no answer (the fetch failed), which is a stop. |
 | [`scripts/new-adr.py`](scripts/new-adr.py) | `.github/zethus/scripts/` | Creates `docs/adr/YYYY-MM-DD-slug.md` and adds its row to the ADR index. Ids are keyed by date, so parallel branches never collide. *Deciders* is the person `identity.py` resolves unless `--deciders` names someone else; with no one to name, or a placeholder, it writes nothing and exits 2. Optional `--question-class`, `--option`, `--spec`, `--config-key` and `--config-value` record which question the ADR answered, with what, in which spec or ticket, and which config key it maps to; with Mnemosyne installed they let the same answer in three ADRs across two specs surface as one "promote to standard?" question ([how](../mnemosyne/README.md#standards-the-same-answer-in-different-work)). |
 | [`scripts/new-spec.py`](scripts/new-spec.py) | `.github/zethus/scripts/` | `new-spec.py full\|minimum "Title"` creates `docs/specs/<slug>.md` as `DRAFT`, with *Owner* and *Requested by* resolved the same way (`--owner`, `--requester` to name others). |
 | [`scripts/identity.py`](scripts/identity.py) | `.github/zethus/scripts/` | Says who Zethus works for: config `identity.*` (most personal config first), then `git config user.name`, then `gh api user`, tried only when the others gave nothing. Logs each step and the winning source, never the values, to `~/.copilot/zethus/logs/identity.log`. `--save --name` stores the answer the person gave. [`scripts/_identity.py`](scripts/_identity.py) is the resolver the other scripts and the hook share. Exit codes: `0` resolved or saved · `1` not resolved, ask the person · `2` usage error. |
 | [`scripts/docs-pointer-check.py`](scripts/docs-pointer-check.py) | `.github/zethus/scripts/` | Fails on relative Markdown links that don't resolve, including case mismatches that only break on Linux. With `--sync-base`, it also lists docs whose described code changed (report-only). |
 | [`zethus.config.example.json`](zethus.config.example.json) | `.github/zethus.config.json` | Project facts: integration branch, gate commands, spec and ADR dirs, the doc-to-code map, the AI co-author trailer and commit signature. Its `identity` block stays empty: a shared file doesn't name one person. |
-| [`plugin.json`](plugin.json), [`com.github.copilot/hooks/`](com.github.copilot/hooks/session_start.py) | — | The [plugin](#install-the-plugin-default): its manifest, the `sessionStart` hook that injects the working agreement and says where the scripts and templates are (and the plugin version) and who the session works for, and the [`agentStop` / `userPromptSubmitted` stop guard](docs/never-stop-silently.md#enforcement-the-stop-guard-hook) that refuses a turn ending at a progress point or on a job the agent could do itself. The guard logs each decision, with the rule that made it and the closing lines it read, to `~/.copilot/zethus/logs/stop-guard.log` (`ZETHUS_STOP_GUARD_LOG` moves it; `off` turns it off). |
+| [`plugin.json`](plugin.json), [`com.github.copilot/hooks/`](com.github.copilot/hooks/session_start.py) | — | The [plugin](#install-the-plugin-default): its manifest, the `sessionStart` hook that injects the working agreement and says where the scripts and templates are (and the plugin version) and who the session works for, and the [`agentStop` / `userPromptSubmitted` stop guard](docs/never-stop-silently.md#enforcement-the-stop-guard-hook) that refuses a turn ending at a progress point or on a job the agent could do itself. The guard logs each decision, with the rule that made it and the closing lines it read, to `~/.copilot/zethus/logs/stop-guard.log` (`ZETHUS_STOP_GUARD_LOG` moves it; `off` turns it off). Last, the [outbound approval guard](docs/outbound-approval.md) (`preToolUse`, `postToolUse` and `userPromptSubmitted`): it holds each push, force push, PR creation and rebase until a question-tool or chat answer it can read approves that exact call, never holds a plain merge from the base, and lets a call through for the agent's chat approval where it can read no answer at all. It logs every event to `~/.copilot/zethus/logs/approval-guard.log` (`ZETHUS_APPROVAL_GUARD_LOG` moves it; `off` turns it off); `ZETHUS_APPROVAL_GUARD=off`, or an empty `~/.copilot/zethus/approval-guard.off`, turns the guard off. |
 | [`agents/`](agents/zethus.agent.md), [`hooks/hooks.json`](hooks/hooks.json) | — | Generated copies of the agent and the hook registration at the plugin root, for IntelliJ ([why](#one-plugin-two-layouts)). |
-| [`install.py`](install.py) | — | Copies all of the above into place: into a repo (`--target`) or for your user account (`--user`, with `--uninstall` and `--migrate-to-plugin`). Never clobbers a file it didn't write, and writes nothing if there are conflicts. `--with-mnemosyne` also sets up [Mnemosyne](#add-mnemosyne-in-the-same-step); `--with-core` adds the shared core too. |
+| [`install.py`](install.py) | — | Copies all of the above into place: into a repo (`--target`) or for your user account (`--user`, with `--uninstall` and `--migrate-to-plugin`). Writes nothing if there are conflicts; `--force` overwrites them, except that the user install never overwrites a file it didn't write, and a repo's own `copilot-instructions.md` and `zethus.config.json` are always left alone. `--with-mnemosyne` also sets up [Mnemosyne](#add-mnemosyne-in-the-same-step); `--with-core` adds the shared core too. |
 
 The scripts are Python 3.10+ standard library only. There are no PowerShell twins: Python runs
 natively on Windows, and a second implementation would be a second thing to drift.
@@ -342,8 +343,8 @@ plugin list, and installing in one does not install in another. `install.py --us
 | **`install.py --target`** (repo) | Same as `--user`, for that repo, committed | Same | Same |
 | **Plugin in the CLI only, plus `--migrate-to-plugin`** | Everything the plugin gives | Nothing, unless also installed there | Agent only, because the migration keeps the user-level agent; skills and agreement are gone until the plugin is added in IntelliJ |
 
-The `agentStop` guard and the `Plugin version:` line in the session announcement come **only** from
-a plugin install, because only a plugin carries `hooks.json`. `install.py` never writes hooks for
+The `agentStop` guard, the outbound approval guard and the `Plugin version:` line in the session
+announcement come **only** from a plugin install, because only a plugin carries `hooks.json`. `install.py` never writes hooks for
 Zethus.
 
 **A machine on the non-plugin install gets the current prompts** (the agent, skills and working
@@ -416,7 +417,7 @@ the *Installs to* column above is the whole mapping.
 
 Repo mode never deletes anything. If you are upgrading a repo from a kit where the PR skill was
 called `pr-description`, delete `.github/skills/pr-description/` in the same PR, unless it is
-Amphion's skill of that name. User mode removes files that left the kit by itself.
+Amphion's skill of that name (the shared core's, which `--with-core` installs). User mode removes files that left the kit by itself.
 
 ### Install for your user account (every repo, no commit)
 
@@ -606,10 +607,10 @@ replaces `--with-mnemosyne`. Those files are recorded in the grimoire installer'
 Zethus's, so re-running an older `install.py` over the result leaves them alone. See
 [the core](../core/README.md#installing-from-it).
 
-It doesn't repeat any of Mnemosyne's setup. It calls Mnemosyne's own installer,
+`--with-mnemosyne` doesn't repeat any of Mnemosyne's setup. It calls Mnemosyne's own installer,
 [`mnemosyne/install.py`](../mnemosyne/install.py), and passes on `--target` or `--user`,
-`--dry-run`, `--uninstall`, `--mnemosyne-repo` (as `--repo`) and `--mnemosyne-copilot-hooks-dir`
-(as `--copilot-hooks-dir`). That installer sets up:
+`--dry-run`, `--uninstall`, `--migrate-to-plugin`, `--mnemosyne-repo` (as `--repo`) and
+`--mnemosyne-copilot-hooks-dir` (as `--copilot-hooks-dir`). That installer sets up:
 
 - the `mnemosyne-reflexion` package;
 - a local git memory repo at `~/repos/mnemosyne-local`, with no remote;
@@ -623,7 +624,8 @@ It doesn't repeat any of Mnemosyne's setup. It calls Mnemosyne's own installer,
   a repo that has its own copy doesn't fire twice.
 
 The [Mnemosyne README](../mnemosyne/README.md#install) has the details. Mnemosyne runs only after
-the kit installs cleanly, and the run's exit code is the worse of the two. `--force` isn't passed
+the kit installs cleanly (an uninstall or a `--migrate-to-plugin` runs both), and the run's exit
+code is the worse of the two. `--force` isn't passed
 on, so an existing `MNEMOSYNE_REPO` pointing somewhere else, or a hook file you edited, stops the
 Mnemosyne step until you run its installer yourself with `--force`.
 
@@ -640,7 +642,7 @@ The keys are the same in every location.
 | `branchModel.base` | agent, `zethus-pr-description`, `docs-sync-check`, `base-freshness` | The default base: the integration branch. Default: `develop` if it exists, else the default branch. |
 | `branchModel.bases` | agent, `base-freshness`, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | Branch name or glob → that branch's base, e.g. `{"epic/search": "develop", "search/*": "epic/search"}`. An exact name beats a glob, the glob with the most literal characters beats the rest, and a tie is an error. A base from the map has its own base, up to `branchModel.base`. Unset or `{}`: every branch's base is `branchModel.base`, as before. See [Per-branch bases](#per-branch-bases). |
 | `branchModel.style` | agent, `implement-phase`, `zethus-pr-description`, `base-freshness` | `"branch-per-change"` (default): a new branch per change, cut from the freshly fetched base, one branch and PR per phase, each phase stacked on the previous one's pushed branch. `"rebase"`: one long-lived branch kept up to date with the base (the name is historical: it merges like every style unless `branchModel.update` says `"rebase"`); phases are commit series on it, every diff is taken against the merge-base with `origin/<base>`, and the PR body says when the base came in. `"pr-later"`: one working branch like `rebase`, but the next phase starts once the previous one is committed with green gates, the branch is pushed as a backup, and no PR opens until you say so. See [Branch models](#branch-models). |
-| `branchModel.update` | `base-freshness`, agent, `pre-push-gates`, `zethus-pr-description`, approval hook | How a stale branch is brought up to date, in every style: `"merge"` (default) merges `origin/<base>` into it, a merge commit, so nothing is rewritten, no force push is needed, and the only approval is the push's; `"rebase"` rebases it, asking first for a published branch and again for the force push. An install with no such key merges, whatever its `branchModel.style`. See [Branch models](#branch-models). |
+| `branchModel.update` | `base-freshness`, agent, `pre-push-gates`, `zethus-pr-description`, `implement-phase` | How a stale branch is brought up to date, in every style: `"merge"` (default) merges `origin/<base>` into it, a merge commit, so nothing is rewritten, no force push is needed, and the only approval is the push's; `"rebase"` rebases it, asking first for a published branch and again for the force push. An install with no such key merges, whatever its `branchModel.style`. See [Branch models](#branch-models). |
 | `branchModel.maxBehind` | `base-freshness`, agent, `pre-push-gates` | How many commits the branch may be behind `origin/<base>` before a freshness checkpoint (Stage 0, and the pre-push gates) brings it up to date before continuing. Default `0`: any commit behind means the agent updates it first. |
 | `gates.steps[]` | `run-local-gates` | Ordered `{name, command, exitCode?}`. `command` is a string or an argv list; there's no shell. |
 | `gates.lint` / `.build` / `.test` / `.mandatedChecks[]` | `run-local-gates` | Amphion's gate keys, read when `gates.steps` is absent. A mandated check with only a prose `expect` shows as **MANUAL** (not checked). |
@@ -653,6 +655,7 @@ The keys are the same in every location.
 | `identity.name`, `identity.handle` | `identity.py`, `new-adr`, `new-spec`, the `sessionStart` hook, agent | Who Zethus works for, written as you write it, in every field that records who asked, approved or decided. Highest priority, before `git config user.name` and `gh api user`. Set it in a personal config, not the committed one; `identity.py --save --name "…"` writes it. See [name the person, never a placeholder](docs/identity-of-the-person.md). |
 | `plan.checklist` | agent | `"auto"` (default): the plan goes in the todo tool where the agent has one, else as a checklist in every reply. `"always"`: the checklist goes in every reply as well, for a surface that accepts the tool but doesn't show it. See [Seeing the plan](#seeing-the-plan). |
 | `oneOff.confirm` | agent, [`run-one-off`](skills/run-one-off/SKILL.md) | `false` (default): a one-off command runs under the host's own permission prompt alone — the person asking is the go-ahead. `true`: the agent asks once, with the question tool, before running a one-off. Extra caution is a setting, never a new wall the agent invents. |
+| `memory.*` | [Mnemosyne](../mnemosyne/README.md#lessons-capture), when installed: its hooks, and the candidates `new-adr` and `run-local-gates` hand it | Lessons capture: `enabled` (default `true`) and `mode` (`"shadow"`, the default, records candidates only; `"active"` stores and asks), plus the watched paths, signals and standard thresholds. One schema for Zethus and Amphion: [`core/memory.schema.json`](../core/memory.schema.json). |
 | `jenkins.baseUrl` | [`jenkins-cli`](skills/jenkins-cli/SKILL.md), [`scripts/jenkins-url.py`](scripts/jenkins-url.py) | This repository's Jenkins controller, e.g. `https://jenkins.example.com`: an http(s) URL, trailing slash trimmed. Read first. Unset: the variable named by `jenkins.baseUrlEnv`. Both empty: the skill asks once and never guesses a URL or reuses one from another repository. See [Jenkins base URL](#jenkins-base-url). |
 | `jenkins.baseUrlEnv` | `jenkins-cli`, `jenkins-url.py` | The environment variable read when `jenkins.baseUrl` is unset. Default `JENKINS_URL`, the name `jenkins-cli.jar` itself reads. |
 | `jenkins.jobPath` | `jenkins-cli`, `jenkins-url.py` | Optional. The folder path to this repository's job on the controller, slash-separated (`team/app`). It becomes `/job/team/job/app` on the base URL, each name percent-encoded. Unset: the skill asks which job, or lists them. |
@@ -715,7 +718,8 @@ revert work that already landed — so the check counts commits rather than trus
 But that only *costs* something when the branch is created and when a diff leaves the machine,
 which is what makes two checkpoints enough and seven pure interruption
 ([the cadence decision](docs/base-freshness-cadence.md)). A stage that needs the merge-base to
-diff against gets it from `--merge-base-only`, which prints that one line and always exits 0.
+diff against gets it from `--merge-base-only`, which prints that one line and exits 0 whatever
+the branch's freshness.
 Raise `branchModel.maxBehind` only as a recorded decision; the default of `0` means any commit
 behind is caught at the checkpoint.
 
@@ -798,19 +802,22 @@ The formats were checked against GitHub's and VS Code's documentation in Septemb
 IDEs, are in public preview, and are deprecated in current VS Code in favour of skills. Skills load
 in VS Code and JetBrains agent mode, the Copilot CLI, and the Copilot cloud agent, and they can be
 invoked by `/name` as well as picked automatically from their description. The agent's tool list
-uses GitHub's portable aliases (`read`, `search`, `edit`, `execute`, `web`, `todo`, `agent`).
-Surfaces that don't support a tool ignore it; for example, `web` and `todo` aren't used by the
+uses GitHub's portable aliases (`read`, `search`, `edit`, `execute`, `web`, `todo`, `agent`),
+plus the Copilot CLI's `read_powershell` and `read_bash` and every question tool the approval
+hook reads (`ask_user`, `vscode/askQuestions`, `vscode_askQuestions`, `ask_questions`,
+`AskUserQuestion`, `request_user_input`), so a host that treats the list as an allowlist still
+offers one. Surfaces that don't support a tool ignore it; for example, `web` and `todo` aren't used by the
 cloud agent, and `todo` is documented only for VS Code. The agent's plan falls back to a checklist
 in its replies wherever `todo` isn't available (see [Seeing the plan](#seeing-the-plan)).
 
 **The limit of enforcement.** Copilot now has a blocking hook: a `preToolUse` hook in
 `.github/hooks/*.json` can deny a tool call on the Copilot CLI and the cloud agent
-([hooks configuration][gh-hooks]). The plugin now registers a pre-tool approval guard
-and a post-tool question-result recorder in both layouts; see
+([hooks configuration][gh-hooks]). The plugin now registers a pre-tool approval guard,
+a post-tool question-result recorder and a prompt-time reader of chat answers, in both layouts; see
 [what it enforces and where it cannot](docs/outbound-approval.md#enforcement-limits-and-installation).
 Non-plugin installs still receive prose rules only. Merging remains protected by the
 platform's branch protection and the never-merge rule. The existing stop guard remains
-separate ([never stop silently](docs/never-stop-silently.md#why-no-hook)).
+separate ([never stop silently](docs/never-stop-silently.md#enforcement-the-stop-guard-hook)).
 
 ## Modernization extensions
 
@@ -829,7 +836,7 @@ v1 build:
 
 Installs the same way as the core kit, alongside it: copy the pieces below into your repo's
 `.github/`, or run `install.py` (its skill/script discovery is generic — it finds these
-automatically, no separate flag needed). Nothing here is required by the core ten-skill pipeline;
+automatically, no separate flag needed). Nothing here is required by the twelve core skills;
 install it only if you're recovering rules from legacy batch source.
 
 | Piece | Installs to | Purpose |
@@ -839,7 +846,7 @@ install it only if you're recovering rules from legacy batch source.
 | [`skills/batch-type-spring-jpa-jdbc`](skills/batch-type-spring-jpa-jdbc/SKILL.md) | `.github/skills/` | Reading guide for plain Spring JPA/JDBC batch loops — commit boundaries, restart/idempotency, skip policy — no dedicated script; see the skill for why |
 | [`skills/batch-type-ksh-scripts`](skills/batch-type-ksh-scripts/SKILL.md) | `.github/skills/` | `ksh` wrapper reader: `getopts` args, exit codes, `trap`, locking, retry/backoff loops |
 | [`skills/batch-type-cron-scheduler-wrappers`](skills/batch-type-cron-scheduler-wrappers/SKILL.md) | `.github/skills/` | Scheduler reader, Control-M first: dependency graph + calendar rules, mapped onto a Spring Batch flow or a cloud workflow orchestrator |
-| [`templates/constitution.md`](templates/constitution.md) | `.github/zethus/templates/` | The behaviour-constitution artifact: nine fixed sections, each rule cited to the ledger |
+| [`templates/constitution.md`](templates/constitution.md) | `.github/zethus/templates/` | The behaviour-constitution artifact: eleven fixed sections (the web-app extension added the last two), each rule cited to the ledger |
 | [`templates/fixture-manifest.example.json`](templates/fixture-manifest.example.json) | `.github/zethus/templates/` | Example shape for a golden-master fixture manifest |
 | [`scripts/overseer-gate.py`](scripts/overseer-gate.py) | `.github/zethus/scripts/` | The overseer's three script-gates: constitution completeness before Implement, golden-master coverage before Tests report done, and a standing higher-environment-credential detector |
 | [`scripts/hla-input-check.py`](scripts/hla-input-check.py) | `.github/zethus/scripts/` | Stops before Stage 2 unless a target HLA document with a default stored-procedure disposition is configured |
@@ -924,7 +931,8 @@ the same design where they overlap, rather than duplicating it:
   `initialize-ci`, and `log-friction`. Zethus covers the *front* of the process, which Amphion
   assumes already happened: research, specs, ADRs and fresh-eyes investigation. It also covers the
   enforcement, which Amphion leaves to the operator. `implement-phase` points to Amphion's two
-  exception handlers rather than re-implementing them.
+  exception handlers rather than re-implementing them; both now ship in the shared core, which
+  `install.py --with-core` adds.
 - **Shared headings.** Zethus's `zethus-pr-description` keeps Amphion's *Not in this PR (intentional)*
   and *Noticed but out of scope* headings, so `flag-or-fix` deferrals land in the same place.
   `docs-sync-check` keeps the narrow rule Amphion's retired `sync-claude-md` followed: change
@@ -937,7 +945,7 @@ the same design where they overlap, rather than duplicating it:
 ## Jira integration
 
 Two optional, standalone skills that translate between specs and Jira stories. Like the
-modernization extensions above, neither is part of the core ten and both install the same way,
+modernization extensions above, neither is part of the core twelve and both install the same way,
 alongside them. Neither writes to Jira without an explicit human approval given in the same
 session — see [`docs/jira-skills.md`](docs/jira-skills.md) for what "decent" means and the full
 guardrail.
@@ -960,7 +968,7 @@ Unlike the rest of this kit, these two skills also work unmodified under Claude 
 ## CLI tool skills
 
 Five optional, standalone skills that drive the tools a team already runs, from the terminal.
-Like the Jira pair above, none is part of the core ten, and they install the same way, alongside
+Like the Jira pair above, none is part of the core twelve, and they install the same way, alongside
 them. Each is PowerShell-first with labelled bash equivalents, reads its credentials from the
 environment only and never prints them, and shows every write in full and waits for a picked go-ahead
 ([question tool](docs/ask-with-the-question-tool.md)) before it runs. The skill names carry a `-cli` suffix on purpose: a personal skill of the plain tool name

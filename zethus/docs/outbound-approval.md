@@ -43,7 +43,7 @@ advance locally when committed and green. Never merge.
 ## Hook protocol
 
 The plugin registers [approval_guard.py](../com.github.copilot/hooks/approval_guard.py)
-for `preToolUse` and `postToolUse` in both plugin layouts. It recognizes visible git
+for `preToolUse`, `postToolUse` and `userPromptSubmitted` in both plugin layouts. It recognizes visible git
 pushes, PR creation commands and rebases, and refuses only what it can read. A plain
 `git merge` into the checked-out branch is none of those: it passes untouched in every
 checkout form below, whatever a branch name or message in it says ([why](base-freshness-cadence.md#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)).
@@ -54,9 +54,9 @@ before. For the calls it does hold:
 |---|---|
 | A recorded approval for this exact call, fresh and unchanged | Lets it through once |
 | A recorded approval that is stale or no longer matches the call | Refuses: ask again |
-| A picker answer that held (`Hold`, or another action's label) | Refuses |
-| No approval, in a session whose host already delivered a picker answer it could read | Refuses: ask with the question tool |
-| No answer it can read: no question tool, no result delivered, an unknown result shape, broken hook input | Lets it through, and says once per session that this host is chat-approval only |
+| A picker answer that held (`Hold`, or another action's label), or a chat reply that held | Refuses |
+| No approval, in a session whose host already delivered an answer it could read (a picker answer or a chat reply) | Refuses: ask with the question tool, or in chat ending with the marker line the refusal gives |
+| No answer it can read: no question tool, no result delivered, an unknown result shape, broken hook input | Lets it through, and says once per session that this host is chat-approval only (broken hook input is let through without the note) |
 
 The last row exists because a refusal the person cannot satisfy from the session they are
 in is a wall, not a guardrail. On 2026-12-08 a published-branch rebase in an IDE host with

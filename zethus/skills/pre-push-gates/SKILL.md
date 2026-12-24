@@ -156,8 +156,9 @@ commits behind and a conflict you can resolve never do.
 
 When the person says to skip the update for this task ("don't update the branch", "just do this
 quickly", "work on it as is"), do the work on the branch as it stands, at both checkpoints:
-`python <kit root>/scripts/base-freshness.py --as-is`. It prints one `AS IS` line with how many
-commits behind the branch is and exits 0. Say that line once and carry on. Their words are enough:
+`python <kit root>/scripts/base-freshness.py --as-is`. It exits 0, and when the branch is behind
+it prints one `AS IS` line with how many commits (a branch that isn't behind reports FRESH as
+usual). Say that line once and carry on. Their words are enough:
 no second question, no reason asked for, no config edit, and no refusal. It holds for that task;
 the next task checks as usual. The gates still run on the tree you push, and the PR body says the
 branch was left behind its base, by how many commits, at the person's word.

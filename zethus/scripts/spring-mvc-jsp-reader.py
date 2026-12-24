@@ -8,7 +8,7 @@ supported HLA-named choice, not a default -- see `webapp-hla-input-check.py`).
 
 Recovers, each as a rule-ledger-shaped row cited to `file:line`:
 
-- **`@RequestMapping`/`@GetMapping`/`@PostMapping`/`@PutMapping`/`@DeleteMapping`** — route + HTTP
+- **`@RequestMapping`/`@GetMapping`/`@PostMapping`/`@PutMapping`/`@DeleteMapping`/`@PatchMapping`** — route + HTTP
   method, `kind: orchestration`. Class-level and method-level mappings are read the same way (a
   flat scan, not a full parser — deliberately, matching every other reader in this kit); a route is
   reported where its annotation sits, not stitched to a base class path.
@@ -18,7 +18,7 @@ Recovers, each as a rule-ledger-shaped row cited to `file:line`:
 - **`@SessionAttributes({...})`** — one `_session_state.py` row per named attribute,
   `destination: unclassified` until a person (or Copilot, under sign-off) makes the
   stateless-destination call.
-- **`@PreAuthorize`/`@Secured`/`@RolesAllowed`** — the authz rule Spring Security enforces before
+- **`@PreAuthorize`/`@PostAuthorize`/`@Secured`/`@RolesAllowed`** — the authz rule Spring Security enforces before
   the method runs, `kind: validation` (no dedicated authz kind; see `recover-business-rules`'s Kind
   list).
 - **Hybrid delegation to Struts** — an `import org.apache.struts...` in the file is High-confidence

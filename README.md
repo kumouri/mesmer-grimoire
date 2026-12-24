@@ -45,25 +45,27 @@ stones set themselves. Pipeline + diagram: [amphion/docs/pipeline.md](amphion/do
 | [`skills/`](skills/) | Standalone custom Skills not tied to an engine or package. |
 | [`hooks/`](hooks/) | Standalone Claude Code hooks. |
 | [`commands/`](commands/) | Standalone custom slash commands. |
-| [`zethus/`](zethus/) | GitHub Copilot process kit — enforcing agent, eleven core skills plus optional extensions, templates, scripts. |
+| [`zethus/`](zethus/) | GitHub Copilot process kit — enforcing agent, core skills plus optional extensions, templates, scripts. |
 | [`.github/plugin/`](.github/plugin/marketplace.json) | Copilot plugin catalogue (Zethus, Mnemosyne). Add `kumouri/mesmer-grimoire#main`. |
 | [`.claude-plugin/`](.claude-plugin/marketplace.json) | Claude Code plugin catalogue (Amphion, Mnemosyne). |
 | [`agents/`](agents/) | Custom subagent definitions. |
 | [`docs/`](docs/) | Cross-cutting docs, such as the [Morpheus retrospective](docs/morpheus-retrospective.md). |
 | [`install.py`](install.py), [`catalog.json`](catalog.json) | The grimoire installer and the catalog it reads. |
-| [`scripts/`](scripts/) | Repo-maintenance scripts: the CI identifier guard and the doc-pointer check. |
-| [`tests/`](tests/) | Python `unittest` suite covering mnemosyne and zethus. |
+| [`scripts/`](scripts/) | Repo-maintenance scripts: the CI identifier guard, the doc-pointer check, and Zethus's agent-file budget check and plugin-root mirror sync. |
+| [`tests/`](tests/) | Python `unittest` suite covering mnemosyne, zethus and the shared core. |
 
 Each directory has its own README describing conventions and what belongs there.
 
 ## 🪨 For GitHub Copilot — Zethus
 
-**[Zethus](zethus/)** — my development process, packaged for GitHub Copilot and installable into
-any repository's `.github/`, or once per user into `~/.copilot/` so it follows you into every repo
-without touching any of them. One custom agent walks every change through research → spec →
-sign-off → phased implementation (Phase 0 changes no behaviour) → tests → local gates → a PR with
-evidence, and refuses to skip a stage; eleven core skills (plus optional extensions), spec/ADR/PR templates, and stdlib
-scripts (`run-local-gates`, `new-adr`, `new-spec`, `docs-pointer-check`) carry the procedures.
+**[Zethus](zethus/)** — my development process, packaged for GitHub Copilot: a Copilot plugin from
+this repo's marketplace or a per-user copy in `~/.copilot/`, either of which follows you into every
+repo without touching any of them, or a copy in any repository's `.github/`. One custom agent
+walks every change through research → spec → sign-off → phased implementation (Phase 0 changes no
+behaviour) → tests → docs → local gates → a PR with evidence, and refuses to skip a stage
+(one-off operational work that leaves no tracked change takes a lighter path); core skills (plus
+optional extensions), spec/ADR/PR templates, and stdlib scripts (`run-local-gates`,
+`base-freshness`, `new-adr`, `new-spec`, `docs-pointer-check` and more) carry the procedures.
 
 ## 📦 Install
 

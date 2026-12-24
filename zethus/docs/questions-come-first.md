@@ -6,7 +6,7 @@
 | Date | 2026-11-01 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's report of using the kit, 2026-11-01 (below) |
-| Enforced where | *The person's questions come first* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); *Questions come first* in [`../copilot-instructions.md`](../copilot-instructions.md); `tests/test_zethus.py`. Convention only at runtime |
+| Enforced where | *The person's questions come first* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); *Questions come first* in [`../copilot-instructions.md`](../copilot-instructions.md); the long form, *Answering a question*, in [`../skills/zethus-conduct/SKILL.md`](../skills/zethus-conduct/SKILL.md) since 2026-11-20; `tests/test_zethus.py`. Convention only at runtime (the stop guard recognises the `Answering your question` header as a Zethus turn, but can't judge the answer) |
 | Supersedes | — |
 | Superseded by | — |
 

@@ -18,7 +18,8 @@ or ask. Never guess one.
 ## Keep moving, and never stop silently
 
 - A check that passes is not a stopping point. When a step or stage is done, start the next one in
-  the same turn. After sign-off, that means recording the decisions and then starting Phase 0.
+  the same turn. After sign-off, that means recording the decisions and then starting Phase -1
+  if the spec has one, else Phase 0.
 - A finished phase, a commit or a green gate is progress, never a stop, and a progress update never
   ends a turn. Keep going through everything you can do until the goal is complete or you reach an
   approval wall or a question you can't answer with a citation; then present all of those together
@@ -185,8 +186,9 @@ or ask. Never guess one.
 ## Decisions
 
 - When you need a decision, **ask it with the harness's question tool** so it arrives as a picker:
-  `ask_user` in the Copilot CLI, `vscode/askQuestions` in VS Code, `AskUserQuestion` in Claude Code,
-  `request_user_input` in Codex, the equivalent anywhere else ([why](docs/ask-with-the-question-tool.md)).
+  `ask_user` in the Copilot CLI, `vscode/askQuestions` in VS Code, `ask_questions` in IntelliJ,
+  `AskUserQuestion` in Claude Code, `request_user_input` in Codex, the equivalent anywhere else
+  ([why](docs/ask-with-the-question-tool.md)).
   Put related decisions in one call. Each option gets a plain label and a description of what it
   means and costs, with your recommendation first, marked **(Recommended)**. Prose is for a truly
   open question. With no question tool in this session, ask a short numbered list and accept the

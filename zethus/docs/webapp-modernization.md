@@ -12,7 +12,9 @@
 ## Implementation status (v1, 2026-09-28)
 
 **Built:** the web-app HLA input-contract gate for frontend + auth strategy
-(`scripts/webapp-hla-input-check.py`); three target-framework readers for the top of the ranked list
+(`scripts/webapp-hla-input-check.py`; a missing or moved HLA is the agent's to find from the
+candidates it lists, and only a missing frontend or auth answer goes to the person, whose answer
+the agent writes into the HLA, per [do the work yourself](do-the-work-yourself.md)); three target-framework readers for the top of the ranked list
 — [`webapp-target-struts`](../skills/webapp-target-struts/SKILL.md) (Struts 1.x/2.x,
 `scripts/struts-reader.py`), [`webapp-target-spring-mvc-jsp`](../skills/webapp-target-spring-mvc-jsp/SKILL.md)
 (old Spring MVC + JSP, `scripts/spring-mvc-jsp-reader.py`), and
@@ -227,5 +229,5 @@ Web-specific instantiation:
    [`modernization-shared.md`](modernization-shared.md#2-the-behaviour-constitution-template-templatesconstitutionmd)),
    with the outer render/action/event boundary still covered by an HTTP-level fixture. These targets
    remain deferred in this v1 build (see [Implementation status](#implementation-status-v1-2026-09-28)
-   below); the convention is documented so the first engagement that needs one of them doesn't have
+   above); the convention is documented so the first engagement that needs one of them doesn't have
    to design it from scratch. · Decided by: Ceryce.

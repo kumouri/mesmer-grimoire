@@ -10,7 +10,10 @@
 ## Implementation status (v1, 2026-09-28)
 
 **Built:** the overseer as three script-gates (`scripts/overseer-gate.py`); the HLA input-contract
-gate (`scripts/hla-input-check.py`); PL/SQL DDL intake with provenance, drift and
+gate (`scripts/hla-input-check.py`; on a missing or moved HLA it lists the repo's HLA-looking docs
+for the agent to check before anyone is asked, and only the disposition itself goes to the person,
+whose answer the agent writes into the HLA, per [do the work yourself](do-the-work-yourself.md));
+PL/SQL DDL intake with provenance, drift and
 `DBMS_SCHEDULER`/`DBMS_JOB` batch discovery (`scripts/plsql-ddl-intake.py`); a Control-M
 job-definition reader mapping onto a Spring Batch flow or Step Functions
 (`scripts/control-m-reader.py`); a `ksh` wrapper reader (`scripts/ksh-wrapper-reader.py`); the

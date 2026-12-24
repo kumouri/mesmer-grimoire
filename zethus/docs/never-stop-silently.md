@@ -90,8 +90,9 @@ plugin's hook file:
 
 - **`agentStop`** (Copilot CLI: checked that it can block, and that a block's reason arrives as a
   queued message the model acts on). It reads the last assistant message from the transcript. If it
-  is a Zethus turn (it opens with the `Stage N ·` header) and does not end with `Stopped at:` and a
-  `Why:` that names a real wall, the hook refuses the stop and states the next action. After two
+  is a Zethus turn (it opens with the `Stage N ·` header, or `Answering your question`) and does
+  not end with `Stopped at:` and a `Why:` that names a real wall, the hook refuses the stop and
+  states the next action. After two
   refusals in a session it lets the turn end, so it cannot trap one.
 - **`userPromptSubmitted`**: the fallback for a host whose stop event can't block. If the previous
   turn ended without a real stop, the next prompt carries a reminder to continue first.
@@ -115,6 +116,10 @@ Since 2026-11-10 it also refuses a stop that hands the person a job the agent ca
 ([do the work yourself](do-the-work-yourself.md)): a `Why:` that waits on the person to run,
 install, fix or regenerate something, unless it names what only they can give; a failed-fetch
 `Why:` that doesn't name the credential or network left; and a done stop over red CI.
+
+Since 2026-11-28 a stop whose `Why:` asks approval for a push, a force push, a rebase or a PR
+creation is a stop that none of the refusals above overrides, in either mode: each of those is an
+[outbound approval wall](outbound-approval.md).
 
 Since 2026-11-30 it also *accepts* a `Why:` that names something only the person or an admin can
 give — access, a permission or grant, a credential or token, SSO, a VPN, or an auth refusal — as a
@@ -222,7 +227,7 @@ found no action that obeyed both. A model with both doors shut keeps thinking, a
 
 | Where | Change |
 |---|---|
-| The agent file, *Waiting on a background command* | One action per step: `read_powershell` with `delay: 600`, again and again. Each step of a wait is a tool call or the end of the turn, never thinking with neither. The end of the turn is right only when the harness says the person moved the command or says to stop calling tools for it; the completion notification starts the next turn |
+| The agent file, *Waiting on a background command* (since 2026-11-20 a paragraph of *Hand off to the next stage*, with its long form in [`zethus-conduct`](../skills/zethus-conduct/SKILL.md#waiting-on-a-background-command)) | One action per step: `read_powershell` with `delay: 600`, again and again. Each step of a wait is a tool call or the end of the turn, never thinking with neither. The end of the turn is right only when the harness says the person moved the command or says to stop calling tools for it; the completion notification starts the next turn |
 | The stop table | A row for that case |
 | The working agreement | The short form |
 | [`stop_guard.py`](../com.github.copilot/hooks/stop_guard.py) | While the transcript shows a shell the person moved and no completion for it, any stop is let through. It reads that from the CLI's own tool result, not the model's words, so a model can't talk its way past it. A prompt that is the CLI's completion notification gets no reminder. The refusal names `delay 600` |

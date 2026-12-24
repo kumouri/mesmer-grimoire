@@ -6,7 +6,7 @@
 | Date | 2026-11-30 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's report of using the kit, 2026-11-30 (below) |
-| Enforced where | *How you behave at every turn* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) and its plugin-root mirror; *Spec before code* in [`../copilot-instructions.md`](../copilot-instructions.md); *Sign-off* in [`../skills/zethus-conduct/SKILL.md`](../skills/zethus-conduct/SKILL.md); the *On sign-off* steps of [`write-spec-minimum`](../skills/write-spec-minimum/SKILL.md) and [`write-spec-full`](../skills/write-spec-full/SKILL.md); `tests/test_zethus_revision_signoff.py` |
+| Enforced where | *How you behave at every turn* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) and its plugin-root mirror; *Spec before code* in [`../copilot-instructions.md`](../copilot-instructions.md); *A revision is not a sign-off* in [`../skills/zethus-conduct/SKILL.md`](../skills/zethus-conduct/SKILL.md); the revision branch before the *On sign-off* steps of [`write-spec-minimum`](../skills/write-spec-minimum/SKILL.md) and [`write-spec-full`](../skills/write-spec-full/SKILL.md); `tests/test_zethus_revision_signoff.py` |
 | Supersedes | — |
 | Superseded by | — |
 

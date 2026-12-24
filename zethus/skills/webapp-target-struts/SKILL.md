@@ -29,9 +29,11 @@ for any JSP view either framework renders.
 
    `--java` is optional but matters for this target: pass every Spring controller file you suspect
    delegates to a Struts Action or ActionForm — the reader cross-references class names it collected
-   from the XML against each Java file, and separately flags any file that simply `import`s
-   `org.apache.struts` on its own (High confidence either way it finds evidence; Medium confidence
-   for the class-name cross-reference, since that's a name co-occurring, not a proven call path).
+   from the XML against each Java file that carries a `@Controller`/`@RestController` annotation,
+   at Medium confidence, since that's a name co-occurring, not a proven call path. A file that
+   simply `import`s `org.apache.struts` is flagged by
+   [`webapp-target-spring-mvc-jsp`](../webapp-target-spring-mvc-jsp/SKILL.md)'s reader, at High
+   confidence, not by this one.
 2. **Every `<action>` becomes a route rule, `kind: orchestration`** — path, handler class, bound
    form-bean and its scope. **`validate` defaults to `true` in Struts 1** — a route that never sets
    it still runs ActionForm validation, and the reader records that as its own `kind: validation`

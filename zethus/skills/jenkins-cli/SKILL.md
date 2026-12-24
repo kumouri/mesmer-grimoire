@@ -39,8 +39,9 @@ version control: never commit either into a repository.
    another repository.
 
 Say which source you used ("Jenkins URL from config `jenkins.baseUrl`" or "from `$JENKINS_URL`")
-the first time you touch the controller. An exit `2` means the configured value is not an http(s)
-URL: report it, don't repair it.
+the first time you touch the controller. An exit `2` means the value it read, from config or the
+environment, is not an http(s) URL, or the config itself is unusable (a `jenkins.jobPath` that
+isn't a string, say): report it, don't repair it.
 
 If `jenkins.jobPath` is set (slash-separated folder names, e.g. `team/app`), the resolver also
 prints this repository's job URL, in Jenkins' `/job/team/job/app` form. Use it wherever §2 says

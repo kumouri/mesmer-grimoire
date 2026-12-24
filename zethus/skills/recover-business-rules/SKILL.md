@@ -13,8 +13,8 @@ once, permanently. This skill turns each one into a citable, numbered row before
 See [`../../docs/modernization-shared.md`](../../docs/modernization-shared.md#1-business-rule-recovery-skill-recover-business-rules)
 for the full design this skill implements.
 
-This is the generic shape. A consuming engagement installs the per-source-shape readers it needs
-alongside it — batch: [`batch-type-spring-jpa-jdbc`](../batch-type-spring-jpa-jdbc/SKILL.md),
+This is the generic shape. A consuming engagement uses the per-source-shape readers it needs
+alongside it (the plugin and `install.py` ship all of them) — batch: [`batch-type-spring-jpa-jdbc`](../batch-type-spring-jpa-jdbc/SKILL.md),
 [`batch-type-ksh-scripts`](../batch-type-ksh-scripts/SKILL.md),
 [`batch-type-cron-scheduler-wrappers`](../batch-type-cron-scheduler-wrappers/SKILL.md),
 [`dialect-oracle-plsql`](../dialect-oracle-plsql/SKILL.md); web app:

@@ -136,6 +136,12 @@ It still stops in two cases, because a rebase can't settle them:
   the rebase paused cleanly at that commit (every other file resolved and staged, nothing partly
   resolved committed or pushed) or aborted, never half-applied.
 
+*Superseded in part, 2026-12-09:* the update is now `git merge origin/<base>` in every style unless
+`branchModel.update` is `"rebase"`, and the rebase steps above apply only then
+([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)), and the person
+can skip the update for a task (`--as-is`), so "neither is skippable" below no longer holds. That
+the agent does the update itself, and the two cases where it stops, are unchanged.
+
 **What doesn't change.** The two checkpoints, and that neither is skippable. A stale base is still
 never built on or pushed: what changed is who brings it up to date, not whether it is. The
 re-run of `base-freshness` after the rebase finishes the same checkpoint; it is not a third one.

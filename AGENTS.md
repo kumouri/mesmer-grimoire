@@ -63,7 +63,7 @@ python scripts/check_doc_pointers.py
   user; never guess silently.
 - **zethus:** targets GitHub Copilot. Keep it org-neutral and its scripts stdlib-only; its
   maintenance rules are in [`zethus/README.md`](zethus/README.md#maintaining-this-kit), and its
-  coverage in `tests/test_zethus.py`.
+  coverage in `tests/test_zethus*.py`.
 
 ## This repo is public: the identifier guard
 
