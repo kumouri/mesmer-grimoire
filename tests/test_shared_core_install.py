@@ -29,6 +29,9 @@ from tests.test_mnemosyne_install import FakeHost, InstallerCase, mi
 from tests.test_shared_core import REPO, grimoire
 
 FROZEN = REPO / "tests" / "fixtures" / "zethus_install_pre_phase4.py"
+# The example fixture manifests, which the installer copies beside the Markdown templates. The frozen
+# pre-phase installer predates them, so an install from it lacks them and a re-run of it forgets them.
+JSON_TEMPLATES = ("/templates/fixture-manifest.example.json", "/templates/fixture-manifest-http.example.json")
 CLAUDE_EVENTS = {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "PreCompact"}
 COPILOT_EVENTS = {"sessionStart", "userPromptSubmitted", "postToolUse", "agentStop", "preCompact"}
 ZETHUS_SKILLS = {p.name for p in (REPO / "zethus" / "skills").iterdir() if p.is_dir()}
@@ -54,6 +57,13 @@ def registrations(*roots: Path) -> Counter:
                         if "mnemosyne_hook.py" in json.dumps(hook):
                             count[event] += 1
     return count
+
+
+def without_json_templates(manifest):
+    """A Zethus manifest (or its ``files`` map) with the two example fixture manifests left out."""
+    if "files" in manifest:
+        return {**manifest, "files": without_json_templates(manifest["files"])}
+    return {k: v for k, v in manifest.items() if not k.endswith(JSON_TEMPLATES)}
 
 
 def snap(*roots: Path) -> dict[str, str]:
@@ -344,9 +354,15 @@ class AnOlderZethusInstallerOverANewInstall(GrimoireCase):
         code, out = self.run_old(self.old_kit(), "--user")
         self.assertEqual(code, 0, out)
         after = self.everything()
-        self.assertEqual(after, before, "an older installer re-run changed, removed or added a file")
-        self.assertEqual(json.loads((self.home / ".copilot/zethus/install-manifest.json").read_text(encoding="utf-8")),
-                         manifest_before)
+        # The frozen installer removes an unedited file it no longer plans ("no longer part of the kit").
+        # The example fixture manifests are the only such files; nothing else may go, appear or change.
+        removed = set(before) - set(after)
+        self.assertTrue(all(k.endswith(JSON_TEMPLATES) for k in removed), sorted(removed))
+        self.assertEqual(set(after) - set(before), set(), "an older installer re-run added a file")
+        changed = {k for k in after if k in before and after[k] != before[k]}
+        self.assertTrue(all(k.endswith("install-manifest.json") for k in changed), sorted(changed))
+        manifest_after = json.loads((self.home / ".copilot/zethus/install-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(without_json_templates(manifest_after), without_json_templates(manifest_before))
         self.assertEqual(self.skills(self.home / ".copilot/skills"), sorted(ZETHUS_SKILLS | AMPHION_OWN | CORE_SKILLS))
         found = registrations(self.home)
         self.assertEqual(set(found.values()), {1}, found)
@@ -417,7 +433,7 @@ class UpgradingAnExistingInstall(GrimoireCase):
             self.assertEqual(after.get(key), digest, f"{key} was lost or changed by the upgrade")
         added = {k for k in after if k not in before["files"]}
         self.assertTrue(all("/skills/" in k or ".mesmer-grimoire" in k or ".claude/" in k or ".mnemosyne" in k
-                            for k in added), sorted(added))
+                            or k.endswith(JSON_TEMPLATES) for k in added), sorted(added))
         self.assertEqual(self.skills(self.home / ".copilot/skills"), sorted(ZETHUS_SKILLS | AMPHION_OWN | CORE_SKILLS))
 
     def test_no_config_key_is_lost_or_renamed(self):
@@ -429,7 +445,8 @@ class UpgradingAnExistingInstall(GrimoireCase):
         before = self.existing()
         self.run_install("--platform", "all", "--user", "--bundle", "zethus,amphion")
         zethus = json.loads((self.home / ".copilot/zethus/install-manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(zethus["files"], before["zethus"]["files"])
+        self.assertEqual(without_json_templates(zethus)["files"], without_json_templates(before["zethus"])["files"])
+        self.assertTrue(all(any(k.endswith(t) for k in zethus["files"]) for t in JSON_TEMPLATES))
         mnemosyne = json.loads((self.home / ".mnemosyne/install-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(mnemosyne["copilot_hooks"], before["mnemosyne"]["copilot_hooks"])
         self.assertEqual(mnemosyne["files"], before["mnemosyne"]["files"])
