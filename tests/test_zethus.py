@@ -636,6 +636,14 @@ class Installer(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue((self.target / "docs/specs/thing.md").is_file())
 
+    def test_installs_the_example_fixture_manifests_beside_the_markdown_templates(self):
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        for name in sorted(p.name for p in (KIT / "templates").glob("*.json")):
+            installed = self.target / ".github/zethus/templates" / name
+            self.assertTrue(installed.is_file(), name)
+            self.assertEqual(installed.read_bytes(), (KIT / "templates" / name).read_bytes(), name)
+
     def test_conflicts_write_nothing_without_force(self):
         self.install()
         agent = self.target / ".github/agents/zethus.agent.md"
@@ -1142,6 +1150,14 @@ class UserInstaller(FakeHome):
         plan = " ".join(plan)
         for form in (str(self.home), self.home.as_posix()):
             self.assertNotIn(form, plan, "the plan shows ~/ paths, never the home directory")
+
+    def test_installs_the_example_fixture_manifests_beside_the_markdown_templates(self):
+        code, out = self.install()
+        self.assertEqual(code, 0, out)
+        for name in sorted(p.name for p in (KIT / "templates").glob("*.json")):
+            installed = self.copilot / "zethus/templates" / name
+            self.assertTrue(installed.is_file(), name)
+            self.assertEqual(installed.read_bytes(), (KIT / "templates" / name).read_bytes(), name)
 
     def test_markdown_points_at_the_user_install_not_dot_github(self):
         self.install()
