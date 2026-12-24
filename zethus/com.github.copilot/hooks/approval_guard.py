@@ -24,7 +24,8 @@ it: a plain yes mints the same bound, one-use approval, a hold refuses, and anyt
 else is unreadable. That needs the host to give the hook the agent's last message (a
 transcript path or a last-message field); without one, nothing is minted.
 
-What it holds: a push, a force push, a PR creation and a rebase. A plain ``git merge`` into
+What it holds: a push, a force push, a PR creation and a rebase, ``git pull --rebase`` included
+(:func:`pull_rebases`: it rewrites the branch and drops its merges from the base). A plain ``git merge`` into
 the checked-out branch is none of these, and is never held, whatever a branch name or message in it
 says (:func:`base_merge`): it is how Zethus brings a stale branch up to date, by default, and it
 rewrites and publishes nothing. ``--continue`` and ``--abort`` go through the same way. The push
@@ -238,7 +239,26 @@ def git_label(args: list[str]) -> str:
         forced = any(a.startswith(("--force", "+")) or a == "--mirror" or re.fullmatch(r"-[a-z]*f[a-z]*", a)
                      for a in rest)
         return "Force push" if forced else "Push"
+    if sub == "pull":
+        return "Rebase" if pull_rebases(rest) else ""
     return "Rebase" if sub == "rebase" else ""
+
+
+def pull_rebases(args: list[str]) -> bool:
+    """A ``git pull`` that says to rebase (``--rebase``, ``-r``, ``--rebase=<anything but false>``).
+
+    It rewrites the branch's own commits onto the remote copy, like a rebase, and drops the merge
+    commits that brought the base in, replaying the base's commits as copies on a shared branch. So
+    it is held as a rebase. ``--no-rebase``, ``--ff-only`` and a plain ``git pull`` are not read
+    as one: a bare pull follows ``pull.rebase`` in git config, which this hook does not read, and the
+    kit brings a teammate's pushes in with ``git merge <upstream>`` instead (``base-freshness``)."""
+    rebases = False
+    for arg in args:
+        if arg in ("--rebase", "-r") or (arg.startswith("--rebase=") and arg != "--rebase=false"):
+            rebases = True
+        elif arg in ("--no-rebase", "--rebase=false"):
+            rebases = False
+    return rebases
 
 
 def gh_label(args: list[str]) -> str:
@@ -261,7 +281,8 @@ def loose_label(text: str) -> str:
         return "Force push" if re.search(r"--force|--mirror|(?:\s|\")-[a-z]*f|\+[^\s]", flat) else "Push"
     if re.search(r"\bgh(?:\.exe)?\b.*\bpr\b.*\bcreate\b", flat):
         return "Open PR"
-    if re.search(r"\bgit(?:\.exe)?\b.*\brebase\b", flat):
+    if re.search(r"\bgit(?:\.exe)?\b.*\brebase\b", flat) or re.search(
+            r"\bgit(?:\.exe)?\b.*\bpull\b.*\s-r\b", flat):
         return "Rebase"
     return ""
 
@@ -679,7 +700,8 @@ SHAPES = ("Zethus: one approval covers one literal git/gh invocation in one chec
           "--force-with-lease=refs/heads/BRANCH:OLD_SHA REMOTE HEAD:refs/heads/BRANCH (with one "
           "of the prefixes above if needed) so a changed remote tip is refused by git.")
 EVIDENCE = ("Include branch, remote, commits and gates for a push; title, base and no merge for a "
-            "PR; remote commits replaced for a force push; published branches rewritten for a "
+            "PR; remote commits replaced for a force push (a branch that updates by merge never "
+            "needs one: offer git merge <upstream> first); published branches rewritten for a "
             "rebase. Embed ZETHUS_APPROVAL: followed by the exact toolName/toolArgs JSON in the "
             "question. See docs/outbound-approval.md. One answer covers one invocation.")
 

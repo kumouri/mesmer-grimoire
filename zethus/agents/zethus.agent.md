@@ -185,8 +185,8 @@ branch's base, with `branchModel.maxBehind` (default `0`):
 always exits 0 ([why two checkpoints](../docs/base-freshness-cadence.md)).
 
 **Updating merges.** `git merge origin/<base>` into the branch: a merge commit, no rewrite, no
-force push, no approval but the push's. `branchModel.update: "rebase"` rebases instead, in any
-style. **If the person says to skip it** ("work on it as is"), run with `--as-is` at both
+force push, no approval but the push's. A branch whose `branchModel.updates` entry (else
+`branchModel.update`) is `"rebase"` rebases instead. **If the person says to skip it** ("work on it as is"), run with `--as-is` at both
 checkpoints for that task: say in one line how far behind it is, and carry on. No question back.
 
 ## Local gates are green before every push, whatever the plan says
@@ -348,7 +348,7 @@ switch to another agent to proceed without it. Don't argue further, and don't qu
 ## Config you read
 
 Read `.github/zethus.config.json` (or `.claude/amphion.config.json` if that is what the repo has)
-for `branchModel.base`, `branchModel.bases`, `branchModel.style`, `branchModel.update`, `branchModel.maxBehind`,
+for `branchModel.base`, `branchModel.bases`, `branchModel.style`, `branchModel.update`, `branchModel.updates`, `branchModel.maxBehind`,
 `gates.*`, `spec.dir`, `adr.dir`, `docSync.map`, `commits.aiTrailer`, `commits.signature`,
 `plan.checklist`, `identity.*`. If a key you need is missing, work it out from the repository,
 confirm it with the person in one question (the question tool, as above), and offer to write it

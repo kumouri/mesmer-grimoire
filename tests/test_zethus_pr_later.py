@@ -100,12 +100,17 @@ class StaleMessage(unittest.TestCase):
         self.assertNotIn("say in the PR", out, "there is no PR to say it in")
 
     def test_a_rewritten_upstream_is_noted_in_the_spec_not_a_pr(self):
-        out = "\n".join(fresh.report(self.freshness(True), fetched=True))
+        # Only a rebase update rewrites; under the default merge a rewrite is the person's call
+        # (tests/test_zethus_merge_first_class.py).
+        f = self.freshness(True)
+        f.update = "rebase"
+        out = "\n".join(fresh.report(f, fetched=True))
         self.assertIn("say in the spec's As built list (no PR is open) that it was rebased", out)
 
     def test_the_other_styles_still_name_the_pr(self):
         f = fresh.Freshness("rebase", "develop", "origin/develop", behind=0, ahead=1, max_behind=0,
-                            merge_base="0" * 40, upstream="origin/x", rewritten=True)
+                            merge_base="0" * 40, upstream="origin/x", rewritten=True,
+                            update="rebase")
         self.assertIn("say in the PR that it was rebased",
                       "\n".join(fresh.report(f, fetched=True)))
 

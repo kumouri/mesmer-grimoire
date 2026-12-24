@@ -9,7 +9,7 @@
 | Enforced where | [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) ("Check the base at two points"), [`../copilot-instructions.md`](../copilot-instructions.md), [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) step 0 and *Bring a stale branch up to date*, `--merge-base-only` and the STALE message in [`../scripts/base-freshness.py`](../scripts/base-freshness.py), the stale-base refusal in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py), and the base-merge pass-through in [`../com.github.copilot/hooks/approval_guard.py`](../com.github.copilot/hooks/approval_guard.py) |
 | Supersedes | the original cadence: `base-freshness.py` at the start of every stage, plus separately inside several skills |
 | Superseded by | — |
-| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. 2026-12-09: a stale branch is brought up to date by merging the base in, not by rebasing, in every style (`branchModel.update`), and the person can skip the update for a task, which runs both checkpoints with `--as-is` ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). |
+| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. 2026-12-09: a stale branch is brought up to date by merging the base in, not by rebasing, in every style (`branchModel.update`), and the person can skip the update for a task, which runs both checkpoints with `--as-is` ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). 2026-12-24: merge or rebase is a setting per branch (`branchModel.updates`), merge stays the default for every branch, and the checks read a branch with merges, or one others push to, without ever planning a force push for it ([below](#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)). |
 
 This repo keeps no `docs/adr/` of its own (`zethus/scripts/new-adr.py` writes ADRs into a
 *consuming* project), so the kit's own decisions are recorded here, in ADR shape.
@@ -27,7 +27,8 @@ question-tool approval. A published-branch rebase waits for approval before rewr
 each subsequent force push waits for a separate explicit approval naming remote commits
 replaced. These walls supersede automatic rebase/push instructions in this record. Since
 2026-12-09 a stale branch is updated by a merge, which rewrites nothing and needs no approval of
-its own; the rebase walls apply only under `branchModel.update: "rebase"`.
+its own; the rebase walls apply only where a branch's update is `"rebase"` (its
+`branchModel.updates` entry, else `branchModel.update`, since 2026-12-24).
 Phase advancement still follows the approved push and PR; `pr-later` retains its local
 committed-and-green advance condition. See [the procedure](outbound-approval.md).
 
@@ -225,3 +226,92 @@ the person's word, so a reviewer sees it.
 never gating; a failed fetch is still a stop once diagnosed (under `--as-is` it reports as of the
 last fetch instead, since there is nothing to wait for); the push and PR approval walls; and a
 person merging PRs. Nothing in this amendment adds a refusal, a confirmation or a gate.
+
+## Amendment, 2026-12-24: merge or rebase, per branch, and merge by default
+
+| Field | Value |
+|---|---|
+| Status | Accepted |
+| Deciders | Ceryce Armstrong |
+| Source | Ceryce's request, paraphrased, 2026-12-24 |
+| Enforced where | `branchModel.updates`, `update_for()`, `upstream_state()`, `pushed_elsewhere()` and the rebase plan's `built on` and `merges` lines in [`../scripts/base-freshness.py`](../scripts/base-freshness.py); `pull_rebases()` in [`../com.github.copilot/hooks/approval_guard.py`](../com.github.copilot/hooks/approval_guard.py); the stale-base text in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py); [pre-push-gates](../skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date); [per-branch bases](per-branch-bases.md#how-each-branch-is-updated); the agent's freshness section; `tests/test_zethus_merge_first_class.py` |
+
+**What was wrong.** Ceryce's request, paraphrased: she has come to prefer merging the base (the
+integration branch, or another base) into most of her long-running branches over rebasing them.
+A long-running branch tends to have other branches built on it: her own, stacked, and other
+people's, branched from hers. Rebasing it sets off a cascade, since every branch on top has to be
+rebased in turn, and the people who own those branches have to do it, or she does it for them.
+Merging the base in leaves all of them valid. She asked for merge to be a first-class way to bring a
+branch up to date with its base, beside rebase.
+
+The 2026-12-09 amendment had already made a merge the default. Three things still fell short of
+first-class:
+
+1. **One setting for the whole repository.** `branchModel.update` chose merge or rebase for every
+   branch at once. A team that wanted short throwaway branches rebased and long-lived ones merged
+   couldn't say so.
+2. **Checks that assumed only the author pushes to a branch.** The `upstream` line called any
+   pushed copy that HEAD doesn't contain "rewritten since the last push" and planned a force push
+   for it, under merge too. On a shared branch that is a teammate's push, and the force push it
+   planned would delete their commits. The rebase plan didn't say that a rebase drops the merge
+   commits earlier updates made, with their conflict resolutions, or that branches are built on
+   the branch being rebased.
+3. **`git pull --rebase` went through unheld.** On a branch holding merges from its base it
+   replays the base's commits as copies onto the shared branch, and the push after it is a plain
+   one, so no approval wall saw the rewrite.
+
+**Decision.**
+
+- **A setting per branch.** `branchModel.updates` maps a branch name or glob to `"merge"` or
+  `"rebase"`, resolved by the same rules as `branchModel.bases`: an exact name beats a glob, the
+  glob with the most literal characters wins, and a tie between different values is a usage error.
+  A branch no entry matches uses `branchModel.update`, the repository's setting, and with neither
+  it merges. The report's `update` line and `--base-for` name the setting that applied, and the
+  run log records it.
+- **Merge stays the default, for every branch.** Her reason holds for any branch that something
+  is built on, and the kit can't see that reliably: a teammate's branch built on yours may not be
+  pushed yet, and a stacked phase is built on the one below from the moment it is cut. Rebasing a
+  branch nothing is built on saves a merge commit; rebasing one that has branches on it costs every
+  one of them a rebase, someone else's included, a cascade that lands on people the kit never
+  asked. A merge costs the same small thing either way: merge commits in the branch's history. So
+  merge is the default that is never wrong for long-running, shared or stacked branches, and a
+  branch that should stay linear opts in with an entry such as `"spike/*": "rebase"`.
+- **Merge never force-pushes.** The `upstream` line now tells three cases apart. Contained in HEAD:
+  a plain push. Commits *pushed from elsewhere* (on the remote copy, never held by this checkout's
+  branch, read from its reflog): merge them in with `git merge <upstream>`, then a plain push, in
+  either mode, and never push over them. Rewritten here (an amend, a reset or a rebase): under
+  `"rebase"`, the force push that update brings, behind its approval; under `"merge"`, which never
+  rewrites, the person decides, and the agent offers to merge the remote commits back instead.
+- **Merge commits in history, check by check.** The behind count (`HEAD..<base>`) needs nothing:
+  a merge brings the base's commits into HEAD. After a merge the merge-base is the base's tip, so
+  the three-dot diff is still only the change, and `--no-merges` keeps commit lists to it; the
+  `ahead` line now says how many of the branch's commits are merges. A parent that merged its own
+  base in still holds its old tip, so the fork-point check doesn't read it as rewritten and its
+  children print no `onto`; and it is not an ancestor of its base, so the retarget check doesn't
+  read it as merged. `baseline-gates.py scope` already followed first-parent history. Under
+  `"rebase"`, the STALE plan warns when the branch holds merge commits a rebase would drop.
+- **A rebase names what is built on the branch.** Under `"rebase"` the STALE plan lists every
+  `branchModel.bases` entry that names the branch as a base, and every remote branch holding its
+  pushed tip, and the agent names them in the rebase question, recommending a merge this time.
+- **`git pull --rebase` is a rebase.** The approval hook holds `--rebase`, `-r` and
+  `--rebase=<anything but false>` on `git pull` as it holds `git rebase`. A bare `git pull` follows
+  `pull.rebase` in git config, which the hook doesn't read; the kit brings in a teammate's pushes
+  with `git merge <upstream>` instead.
+- **Conflicts are resolved as before:** keep both sides' intent, and stop only for a hunk the spec
+  and the diff can't decide, with the merge paused cleanly or aborted.
+
+**Options considered.**
+
+| Option | What it means | What it costs | |
+|---|---|---|---|
+| A — per-branch map, merge by default | `branchModel.updates` beside `branchModel.update` | One more key | **Chosen** |
+| B — infer it: merge long-lived or shared branches, rebase the rest | No config | "Long-lived" and "shared" aren't visible to a checkout; a wrong guess rebases a branch someone built on, the expensive way round | Declined |
+| C — a per-branch field inside `branchModel.bases` | One map for both | Changes the shape of a key teams already use, and a branch can want an update setting with no base entry | Declined |
+
+**What it costs.** Seeing what is built on a branch is limited to evidence: a branch nobody has
+pushed, or one built on a branch with no `bases` entry for it, isn't listed. A commit this checkout
+never held reads as pushed from elsewhere even when it was yours from another checkout; the answer
+there, merge it in, is right either way.
+
+**What doesn't change.** The two checkpoints, `--as-is`, the push and PR approval walls, and
+rebase with its walls wherever a branch's setting says `"rebase"`. Rebase stays fully supported.
