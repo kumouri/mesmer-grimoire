@@ -22,7 +22,7 @@ loads a user's plugins, and for user mode where a plugin can't be used.
     com.github.copilot/rules/      -> instructions/   (zethus-docs.* as docs.*)
     com.github.copilot/agents/     -> agents/
     skills/<name>/                 -> skills/<name>/
-    templates/*.md                 -> zethus/templates/
+    templates/*.md, *.json         -> zethus/templates/
     scripts/*.py                   -> zethus/scripts/
     zethus.config.example.json     -> zethus.config.json   (only if absent; never overwritten)
 
@@ -43,7 +43,7 @@ table for which clients read which):
     com.github.copilot/rules/      -> ~/.copilot/instructions/zethus-docs.instructions.md
     com.github.copilot/agents/     -> ~/.copilot/agents/
     skills/<name>/                 -> ~/.copilot/skills/<name>/
-    templates/*.md                 -> ~/.copilot/zethus/templates/
+    templates/*.md, *.json         -> ~/.copilot/zethus/templates/
     scripts/*.py                   -> ~/.copilot/zethus/scripts/
     zethus.config.example.json     -> ~/.copilot/zethus/config.example.json (reference only)
 
@@ -120,10 +120,17 @@ FALLBACK_FRONTMATTER = (
 )
 AGENTS = KIT / "com.github.copilot" / "agents"
 RULES = KIT / "com.github.copilot" / "rules"
+TEMPLATE_SUFFIXES = frozenset({".md", ".json"})
 KIT_ROOT_NOTE = re.compile(r"^> `<kit root>` is the folder[^\n]*\n\n", re.M)
 MARKETPLACE_ENTRY = "kumouri/mesmer-grimoire#main"
 PLUGIN_NAME = "zethus"
 PLATFORM = sys.platform            # tests patch this to exercise each client's paths
+
+
+def template_files() -> list[Path]:
+    """The kit's templates: the Markdown ones, and the example fixture manifests (``.json``), which
+    install beside them with the same rules."""
+    return sorted(p for p in (KIT / "templates").iterdir() if p.suffix in TEMPLATE_SUFFIXES)
 
 
 def repo_text(src: Path) -> str:
@@ -145,7 +152,7 @@ def plan(target_github: Path) -> list[tuple[Path | None, Path, str]]:
     for skill in sorted(p for p in (KIT / "skills").iterdir() if p.is_dir()):
         for src in sorted(f for f in skill.rglob("*") if f.is_file()):
             items.append((src, Path("skills") / skill.name / src.relative_to(skill)))
-    for src in sorted((KIT / "templates").glob("*.md")):
+    for src in template_files():
         items.append((src, Path("zethus") / "templates" / src.name))
     for src in sorted((KIT / "scripts").glob("*.py")):
         items.append((src, Path("zethus") / "scripts" / src.name))
@@ -310,7 +317,7 @@ def user_payloads() -> list[tuple[Path, bytes, bool]]:
         for src in sorted(f for f in skill.rglob("*") if f.is_file()):
             data = md(src) if src.suffix == ".md" else src.read_bytes()
             out.append((home / "skills" / skill.name / src.relative_to(skill), data, False))
-    for src in sorted((KIT / "templates").glob("*.md")):
+    for src in template_files():
         out.append((home / "zethus" / "templates" / src.name, src.read_bytes(), False))
     for src in sorted((KIT / "scripts").glob("*.py")):
         out.append((home / "zethus" / "scripts" / src.name, src.read_bytes(), False))
