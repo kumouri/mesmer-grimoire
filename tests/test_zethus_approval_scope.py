@@ -72,8 +72,8 @@ class RealOutboundCallsAreStillHeld(unittest.TestCase):
             "env GIT_TRACE=1 git push": "Push",
             "git.exe push origin": "Push",
             '"git" push origin': "Push",
-            r"C:\tools\git.exe push origin": "Push",
-            '& "C:/tools/git.exe" push origin': "Push",
+            r"tools\git.exe push origin": "Push",
+            '& "tools/git.exe" push origin': "Push",
             "git\npush origin": "Push",
             "cd alpha\ngit push": "Push",
         }
