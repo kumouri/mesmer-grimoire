@@ -25,6 +25,14 @@ tracked, in the same change that acts on it.
    decide. If the script exits 2 because nobody could be resolved, ask the person once with the
    question tool for the name to record, offer to save it (`identity.py --save --name "…"`),
    and re-run. Never pass a stand-in such as `TBD` or `Requester`; the script refuses one.
+   Pass `--question-class` (the kind of question it answers, e.g. `"merge strategy"`) and
+   `--option` (the option chosen, e.g. `"merge commits"`) to fill the record's *Question class*
+   and *Chosen option* rows; left out, they read `—`. `--spec` names the spec or ticket it belongs
+   to (default: a ticket key in the branch name, else the branch), and `--config-key` /
+   `--config-value` the config key the answer maps to. All are optional. With Mnemosyne
+   installed, the script also records a lessons-capture candidate from them, so the same answer
+   in three ADRs across two specs can surface as one "promote to standard?" question; without
+   it, nothing changes.
 2. **Decision.** Write one imperative sentence with no reasoning in it: "Retry webhook deliveries
    with exponential backoff, capped at 1 hour." If it takes two sentences, it is two decisions and
    needs two ADRs.
@@ -51,6 +59,7 @@ stays the canonical copy: link to it from the wiki page, not the other way round
 
 ## Asking for the decision
 
-If the decision hasn't been made yet, ask for it first. Give a short numbered list of options,
-recommendation first and marked **(Recommended)**, with a one-line cost each. Write the ADR once
-you have the answer.
+If the decision hasn't been made yet, ask for it first, with the question tool: the options,
+recommendation first and marked **(Recommended)**, with a one-line cost each. Without a question
+tool, ask a short numbered list and accept the number or any clear wording
+([why](../../docs/ask-with-the-question-tool.md)). Write the ADR once you have the answer.

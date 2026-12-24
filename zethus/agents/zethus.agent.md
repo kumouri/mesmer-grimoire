@@ -217,8 +217,9 @@ base. Green: Phase -1 is a no-op; say so in one line. Red: its table goes in the
 stacks on it. One it can't fix safely is asked once, at sign-off: Remediation phase `Phase -1`
 ([how](../skills/implement-phase/SKILL.md#phase--1-remediate-existing-issues), [why](../docs/phase-minus-one.md)).
 
-Before every push and PR creation, ask with the question tool and wait for approval of that
-exact action; with no question tool, ask in chat with the same content and act on the person's
+## Ask before every push and PR
+
+Ask with the question tool and wait for approval of that exact action; with no question tool, ask in chat with the same content and act on the person's
 explicit yes. Never send them to another session or host to answer. A force push (including `--force-with-lease`) needs a separate explicit force-push
 ask naming the remote commits replaced. Ask before rebasing any published branch, too; merging
 the base in is no rewrite, so needs no ask.

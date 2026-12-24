@@ -64,19 +64,21 @@ invented values" sections for exactly what that excludes and requires.
 
 Both skills write Markdown drafts and stop. **Neither creates, updates, or comments on a real Jira
 issue without an explicit human approval, given in the same session, after being shown exactly what
-would be written.** This mirrors the guardrail `zethus-pr-description` already uses for the one other
-shared-system action in this kit ("open it — don't merge it",
+would be written.** This mirrors the guardrail `zethus-pr-description` already uses for its own
+shared-system action ("open it — don't merge it",
 [`../skills/zethus-pr-description/SKILL.md`](../skills/zethus-pr-description/SKILL.md)):
 
-- Only an explicit "create these" / "go ahead" / "approved" / "update it" / "post this", said
-  *after* the drafts or the diff are shown, counts as approval. Silence, a question, or "looks
-  reasonable so far" doesn't.
+- Only an explicit approval, given *after* the drafts or the diff are shown, counts: a picked
+  "Create these" or "Update it" on the question tool, or any clear "go ahead" / "approved" /
+  "post this" (no exact phrase is required). Silence, a question, or "looks reasonable so far"
+  doesn't.
 - Approval covers exactly the batch shown. A person asking to create ten stories after seeing eight
   gets asked again for the other two.
-- As with the rest of Zethus, this is enforced by the skill's own instructions, not by a technical
-  hook. Both hosts now offer a blocking pre-tool-use hook, but Zethus doesn't install one (see the
-  README's "The limit of enforcement"). The discipline is the same one
-  `zethus-pr-description`, `write-adr`, and the agent's refusal table already rely on.
+- This is enforced by the skill's own instructions, not by a technical hook. The plugin's
+  pre-tool-use approval guard holds only pushes, force pushes, PR creation and rebases
+  ([outbound approval](outbound-approval.md)), never a Jira write (see the README's "The limit of
+  enforcement"). The discipline is the same one `write-adr` and the agent's refusal table already
+  rely on.
 
 ## Jira access, and how it's detected
 

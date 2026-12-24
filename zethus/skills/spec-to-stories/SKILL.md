@@ -86,7 +86,7 @@ stops.
 
 **Only an explicit approval, given after being shown the drafts, counts:** a picked "Create these" on
 the question tool, or any clear "go ahead" / "approved" (no exact phrase is required). Silence, a question, or "looks reasonable so far" doesn't. "Just push them,
-I trust it" gets the same answer zethus-pr-description gives to "just push it, CI will tell us": decline,
+I trust it" gets the same answer the Zethus agent gives to "just push it, CI will tell us": decline,
 and show the drafts first — approval covers what was actually shown, not what might have been meant.
 
 If, after approval, the batch is to be created in Jira: check whether an Atlassian/Jira MCP tool is

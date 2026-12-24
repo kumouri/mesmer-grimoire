@@ -6,7 +6,7 @@
 | Date | 2026-11-01 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's report of using the kit and her two rulings on it, 2026-11-01, paraphrased below |
-| Enforced where | *Run independent work at the same time* and *Keep the plan visible*, rule 2, in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); *Independent work runs at the same time* in [`../copilot-instructions.md`](../copilot-instructions.md), which the plugin's `sessionStart` hook injects; [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) step 7; [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md); [`../skills/docs-sync-check/SKILL.md`](../skills/docs-sync-check/SKILL.md); [`../skills/test-plan/SKILL.md`](../skills/test-plan/SKILL.md); `tests/test_zethus.py`. Convention only at runtime: no script checks it |
+| Enforced where | *Run independent work at the same time* and *Keep the plan visible*, rule 2, in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md), with the long form (examples and the full check) in *Run independent work at the same time* in [`../skills/zethus-conduct/SKILL.md`](../skills/zethus-conduct/SKILL.md) since 2026-11-20; *Independent work runs at the same time* in [`../copilot-instructions.md`](../copilot-instructions.md), which the plugin's `sessionStart` hook injects; [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) step 7; [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md); [`../skills/docs-sync-check/SKILL.md`](../skills/docs-sync-check/SKILL.md); [`../skills/test-plan/SKILL.md`](../skills/test-plan/SKILL.md); `tests/test_zethus.py`. Convention only at runtime: no script checks it |
 | Supersedes | The visible-plan rule's "Exactly one step is in progress at a time" |
 | Superseded by | — |
 
@@ -85,3 +85,5 @@ from the files. The list is what the kit said, not a reconstruction of its reaso
     since it's a call about one piece of work, and re-judging still applies to the results.
   - `tests/test_zethus.py` pins the rules in the agent file, the working agreement, the text the
     plugin's hook injects, and the README, plus the absence of the old "exactly one" wording.
+    Since 2026-11-20 the full wording, examples included, is pinned in `zethus-conduct`, and the
+    agent file keeps each rule in short form with a link to it ([why](agent-file-budget.md)).

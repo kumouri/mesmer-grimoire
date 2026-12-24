@@ -9,7 +9,7 @@ Two shapes:
 
 - **Rule ledger** (``rules/<unit>.json``): one entry per recovered rule, cited to ``file:line``,
   with a confidence and a kind. Produced by ``recover-business-rules`` and its per-shape readers.
-- **Constitution** (``templates/constitution.md``): a field table plus nine fixed sections, each
+- **Constitution** (``templates/constitution.md``): a field table plus eleven fixed sections, each
   either a list of rule citations (``- [R1] statement — confidence: High``, optionally
   ``(waiver: <adr-id>)``) or the literal sentinel line ``- No rule found — <reason>``. Consumed by
   the overseer gates in ``overseer-gate.py``.

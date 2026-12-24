@@ -65,7 +65,7 @@ implementation code, and repeat for every round, however small the revision
 On sign-off, record the decision with [write-adr](../write-adr/SKILL.md), if there was one, and
 record the gate-remediation ruling in the spec's table (`Approved` as `yes — who, date`) so a later
 phase and session can read it. Set the status to `SIGNED-OFF` and *Signed off* to `who, date`. *Who*
-is always the person who gave it, as they write their name, never you. then run `gate-remediation-check.py`
+is always the person who gave it, as they write their name, never you. Then run `gate-remediation-check.py`
 on the spec: it fails while a ruling is still `PENDING`.
 
 **Next:** in the same turn, start Phase -1 if the spec has one; otherwise start Phase 0 with [implement-phase](../implement-phase/SKILL.md).

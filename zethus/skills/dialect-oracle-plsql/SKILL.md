@@ -68,7 +68,7 @@ behaviour-preservation risk the constitution exists to name.
    specific table shape a ported version must preserve.
 5. **Record a disposition per procedure:** `keep` (call it from the modernized service, unchanged),
    `wrap` (a typed service method with no logic change), or `port` (rewrite its logic). Start from
-   the HLA's default (step 0); override per procedure only when a recovered rule shows the default
+   the HLA's default ([HLA required](#hla-required)); override per procedure only when a recovered rule shows the default
    can't be preserved that way, and write the override as an ADR naming the rule that forced it.
 6. **Access is scriptable only.** `recover-business-rules` and the characterization-test runner use
    JDBC, SQLcl, `sqlplus`, or an equivalent CLI — never a GUI database tool. A step that genuinely

@@ -111,8 +111,8 @@ Delete any other heading that is empty.
 
 ## Step 3: open it — don't merge it
 
-Ask for the exact push, wait, then push. Separately ask for PR creation, giving its title, base
-and that it will not merge. Wait, then open the PR against this branch's base (step 1), or, for a stacked phase, against
+Ask for the exact push, wait, then push. Separately ask for PR creation, giving its title, base,
+head and that it will not merge. Wait, then open the PR against this branch's base (step 1), or, for a stacked phase, against
 the previous phase's branch; name that PR under *Stacked on*, since this one merges after it. **Don't merge it, even if you can.** A person merges, and only when CI is green on the exact
 head commit they reviewed. If you push again after review, say so in a comment: the approval
 covered the earlier commit. The push is what lets the next phase start; the merge is the team's to

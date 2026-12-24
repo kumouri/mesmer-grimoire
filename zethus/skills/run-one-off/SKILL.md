@@ -33,7 +33,9 @@ and carry what you already learned into it. Don't refuse the work, and don't com
 The person asking **is** the go-ahead. Add no confirmation prompt and no refusal of your own; the
 only gate is the host's own permission prompt on the command you run. Extra caution is a setting,
 not a wall you invent: with `oneOff.confirm: true` in config, ask once with the question tool before
-running; absent or `false` (the default), don't.
+running; absent or `false` (the default), don't. Publishing is the one wall that stays: a git push
+or a PR creation, here as on every path, is asked for first and waits for its own approval
+([the approval procedure](../../docs/outbound-approval.md)).
 
 ## Procedure
 

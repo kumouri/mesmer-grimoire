@@ -60,7 +60,8 @@ everything else the modernization touches.
    (`_session_state.write_session_ledger`).
 3. **Record the classification as part of the constitution's Session / state section**
    ([`../../templates/constitution.md`](../../templates/constitution.md)), cited to the attribute's
-   `SESSTATE-*` rule row — not just left in the JSON ledger, which the overseer checks mechanically
+   rule row (`SESSTATE-*` from the Struts and JSP/servlet readers, the `@SessionAttributes`
+   annotation's `SESSION-*` row from the Spring MVC reader) — not just left in the JSON ledger, which the overseer checks mechanically
    but a reviewer reads in prose.
 4. **Before the flow may be marked migrated,** run:
 

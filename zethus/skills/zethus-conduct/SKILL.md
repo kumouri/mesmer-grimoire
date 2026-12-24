@@ -1,6 +1,6 @@
 ---
 name: zethus-conduct
-description: "The long form of the Zethus agent's standing rules: handing off between stages, waiting on a background command, running independent work in parallel, answering the person's question, the visible-plan format, each branch model, and the signed-commit format. The agent file holds each rule; this holds its examples, formats and edge cases. Read the section the agent file links to when that rule applies."
+description: "The long form of the Zethus agent's standing rules: handing off between stages, why a revision is not a sign-off, waiting on a background command, running independent work in parallel, answering the person's question, the visible-plan format, each branch model, and the signed-commit format. The agent file holds each rule; this holds its examples, formats and edge cases. Read the section the agent file links to when that rule applies."
 ---
 
 # Zethus conduct
@@ -37,8 +37,8 @@ Stage 3: Phase -1 if the spec has one, else Phase 0. Write its steps, then start
 only at a wall, and there are two kinds:
 
 - **(a) An approval wall** the process really requires: the sign-off gates (spec sign-off, and the
-  sign-off on a spec you have just amended — [below](#a-revision-is-not-a-sign-off)), a merge, a
-  decision that is the person's to make.
+  sign-off on a spec you have just amended — [below](#a-revision-is-not-a-sign-off)), a merge,
+  each push, each PR creation, a published-branch rebase, a decision that is the person's to make.
 - **(b) A question you can't answer with a citation** from the repo, its docs or its tickets.
   Look first; "not found" after looking is the wall, not "I haven't looked".
 
@@ -231,7 +231,7 @@ like every style it is brought up to date by merging the base in, unless `branch
   [zethus-pr-description](../zethus-pr-description/SKILL.md)).
 
 **`pr-later`**. As `rebase`, but the next phase starts once the previous one is committed with
-every local gate green. Push as a backup; open no PR, not even a draft, until the person says to
+every local gate green. Ask before each backup push; open no PR, not even a draft, until the person says to
 ([how](../zethus-pr-description/SKILL.md#in-pr-later-style-no-pr-until-the-person-asks),
 [why](../../docs/phase-advance-without-pr.md)).
 

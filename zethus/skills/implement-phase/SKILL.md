@@ -183,8 +183,9 @@ the one that counts. Next: that verify step.
 If the classification table in step 4 is too coarse for the situation, Amphion's `flag-or-fix`
 skill is the fuller decision framework. If a previous session or delegate died partway through,
 Amphion's `resume-interrupted-phase` rebuilds progress from git rather than from anyone's summary.
+Both are skills of the shared core, which Zethus's `install.py --with-core` installs alongside
+this kit (see the Zethus README).
 If `git status` says a merge (or a rebase) is in progress, a checkpoint paused it at a conflict
 that needed the person's ruling: apply the ruling and `git merge --continue` (`git rebase
 --continue`), then re-run the gates
 ([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date), steps 4 to 6).
-Both come from the same author and install alongside this kit. See the Zethus README.
