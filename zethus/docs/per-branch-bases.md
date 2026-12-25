@@ -10,7 +10,7 @@
 | Enforced where | `branchModel.bases` and `--base-for` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py) (the resolver, the chain, the retarget and rewritten-parent checks, the run log); Stage 0, the stage table and *Branch model* in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) (*Bring a stale branch up to date*, *Keep a chain of bases in sync*); [`../skills/zethus-pr-description/SKILL.md`](../skills/zethus-pr-description/SKILL.md) (step 1); [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) (preconditions); [`../copilot-instructions.md`](../copilot-instructions.md) (*Start from a fresh base*, *Pull requests*); the example config; `tests/test_zethus_per_branch_bases.py` |
 | Extends | [Base freshness runs at two checkpoints](base-freshness-cadence.md), [the next phase starts on push](phase-advance-on-push.md), [`pr-later` style](phase-advance-without-pr.md) |
 | Supersedes | — |
-| Amended | 2026-12-24: how each branch is updated is a setting per branch too, `branchModel.updates` ([below](#how-each-branch-is-updated)) |
+| Amended | 2026-12-24: how each branch is updated is a setting per branch too, `branchModel.updates` ([below](#how-each-branch-is-updated)), and a skill and script that set an entry safely ([below](#setting-an-entry)) |
 | Superseded by | — |
 
 ## Decision
@@ -111,6 +111,20 @@ its parent and merges it in at its next checkpoint, with no `onto` and nothing r
 the parent instead makes every one of them redo its own. The report's `update` line, and
 `--base-for`, name the setting that applied; under `"rebase"` the STALE plan names what it can see
 built on the branch ([why](base-freshness-cadence.md#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)).
+
+### Setting an entry
+
+Both maps are plain config, so they can be edited by hand. Since 2026-12-24 a skill does it:
+[`zethus-branch-base`](../skills/zethus-branch-base/SKILL.md) takes a branch name or glob, shows
+what `--base-for` resolves for an example branch before and after, and recommends merge unless the
+branch is unshared (no remote branch but its own copy holds its tip, and nothing names it as a
+parent) or the repo-wide `branchModel.update` says otherwise. The edit goes through
+[`../scripts/set-branch-base.py`](../scripts/set-branch-base.py), which uses this record's resolver
+rules as `base-freshness.py` does: a **tie** (two entries equally specific for a branch, different
+values) is refused and nothing is written, since the resolver would fail for that branch; an entry
+that **shadows** another, or is **shadowed**, is warned. It rewrites only the entry it was asked
+about, and doesn't create a config unless told to. Its probes are example names built from the
+patterns, so a clean result is a strong hint, and `--base-for` is the answer for a real branch.
 
 ### When the parent moves
 
