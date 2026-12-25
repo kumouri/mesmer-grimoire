@@ -3,7 +3,7 @@
 **A development process for GitHub Copilot, in a form Copilot can follow and enforce.** One custom
 agent runs every change through research → spec → sign-off → phased implementation → tests → docs →
 local gates → a PR with evidence, and refuses to skip a stage. Twelve core skills hold one procedure
-each (one, `zethus-conduct`, the long form of the agent's rules; one, `run-one-off`, the light path for operational work that leaves no tracked change), and optional extension skills (modernization, Jira, CLI tools, session review) add more. Four Markdown templates and eight stdlib Python scripts do the mechanical parts. Install it as a
+each (one, `zethus-conduct`, the long form of the agent's rules; one, `run-one-off`, the light path for operational work that leaves no tracked change). Two setup skills, `zethus-setup-repo` and `zethus-branch-base`, write the config for you, and optional extension skills (modernization, Jira, CLI tools, session review) add more. Four Markdown templates and eight stdlib Python scripts do the mechanical parts. Install it as a
 Copilot plugin from this repo's marketplace, so it follows you into every repo without changing any
 of them, or copy it into a repository's `.github/` folder for a whole team and the cloud agent.
 Nothing in it is specific to one organization.
@@ -237,6 +237,8 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`skills/write-spec-minimum`](skills/write-spec-minimum/SKILL.md) | `.github/skills/` | The one-screen spec for one PR, and the fast path when someone says "just code it". |
 | [`skills/write-spec-full`](skills/write-spec-full/SKILL.md) | `.github/skills/` | Verbatim ask, measured problem, facts, assumptions checked, options, phases, rollback, out of scope, open questions, then stop for sign-off. |
 | [`skills/run-one-off`](skills/run-one-off/SKILL.md) | `.github/skills/` | The third path, for operational work that leaves no tracked change (run a job, restart or scale, tail logs, a query, a throwaway script): no spec, sign-off, PR or gate. Use the repo's own way, state the target and command in one line then run it, verify the real result, report what it left behind and how to undo it. Switches to a spec if a tracked file must change. |
+| [`skills/zethus-setup-repo`](skills/zethus-setup-repo/SKILL.md) | `.github/skills/` | Sets up a new repo's `zethus.config.json`. Inspects the repo first (remotes, Git Flow or trunk, branch names, build tool and test commands, CI, docs folders, commit conventions), then picks a recommended value, with a one-line reason, for **every** option in the example config. It asks with the question tool (recommendation first, related options batched into few calls), writes the file and checks it with the kit's own scripts. Where a config exists it shows a diff and asks before changing anything. [Which options it always asks](skills/zethus-setup-repo/SKILL.md#what-this-skill-always-asks) are listed in the skill. |
+| [`skills/zethus-branch-base`](skills/zethus-branch-base/SKILL.md) | `.github/skills/` | Sets one branch's parent (`branchModel.bases`) and how it is updated (`branchModel.updates`, merge or rebase), for a branch name or a glob. Shows what `base-freshness.py --base-for` resolves before and after, warns when the new entry ties with or hides another glob, and recommends merge unless the branch is unshared or the repo-wide setting says otherwise. Edits through [`set-branch-base.py`](scripts/set-branch-base.py). |
 | [`skills/write-adr`](skills/write-adr/SKILL.md) | `.github/skills/` | One imperative decision sentence, options, consequences, *enforced where*, *revisit when*. Pastes cleanly into a wiki or ticket. |
 | [`skills/fresh-eyes-investigation`](skills/fresh-eyes-investigation/SKILL.md) | `.github/skills/` | Artifact plus one line of intent in; ranked leads out, each established or conjecture. Never a diagnosis; an empty list is valid. |
 | [`skills/implement-phase`](skills/implement-phase/SKILL.md) | `.github/skills/` | One phase per branch, stacked on the previous phase's (or per commit series, in `rebase` and `pr-later` style), Phase -1 first when the base already fails a gate, then Phase 0; the next phase starts once this one is pushed, not merged (in `pr-later`, once it is committed with green gates, with no PR). Logging goes in with the code, in every phase. Stay inside the phase; classify anything unplanned; keep an *As built* list. |
@@ -251,6 +253,7 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`scripts/gate-remediation-check.py`](scripts/gate-remediation-check.py) | `.github/zethus/scripts/` | Checks a spec's **Gate remediation** section: present (`None — …` counts), not `None` beside a phase that reads like gate remediation, rulings readable, none `PENDING` once the spec is signed off. Also its **Pre-existing gate failures** section (Phase -1): present in a draft, each row `fix` or `ask`, each `ask` with a Gate remediation row for `Phase -1`, a Phase -1 row when there is anything to fix. [`scripts/_gate_rulings.py`](scripts/_gate_rulings.py) is the parser `run-local-gates` shares. Exit `1` on problems. |
 | [`scripts/baseline-gates.py`](scripts/baseline-gates.py) | `.github/zethus/scripts/` | [Phase -1](docs/phase-minus-one.md). `survey`: runs every gate `run-local-gates` would, on a tree with no tracked changes, and records each failure's gate, file and rule (checkstyle, ruff, flake8, ESLint, javac and `git diff --check` shapes; a failure it can't place is kept as one row). All green prints one line. The record is `baseline-gates.json` in a `zethus` folder of the worktree's git directory, never committed. `scope`: fails if Phase -1 changed a file no finding names (beyond the spec and `--also`), or a layout-only file beyond whitespace; after a merge from the base, only the branch's own changes count, not the files the base brought in. Logs to `~/.copilot/zethus/logs/baseline-gates.log`. Exit codes: `0` green or in scope · `1` red base or out of scope · `2` usage error (tracked changes, no gates, no record) · `3` survey incomplete. |
 | [`scripts/base-freshness.py`](scripts/base-freshness.py) | `.github/zethus/scripts/` | Fetches, picks the branch's base (`branchModel.bases`, else `branchModel.base`; [Per-branch bases](#per-branch-bases)), counts the commits in `HEAD..origin/<base>`, and reports STALE if there are more than `branchModel.maxBehind`, saying what the agent does next: it brings the branch up to date itself before any other work, by merging `origin/<base>` in unless `branchModel.update` is `"rebase"` ([how](skills/pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)). `--as-is`, when you said to skip the update, says in one line how far behind the branch is and exits 0. Prints the merge-base to diff against, and whether the branch was rewritten since its last push. The agent runs it at **two** points: Stage 0 (Orient) and immediately before the push (`pre-push-gates`) — see [Branch models](#branch-models). `--merge-base-only` prints the merge-base alone and exits 0 whatever the branch's freshness (only a usage error is non-zero), for a stage that needs a diff base and must not be stopped; `--base-for <branch>` prints the base a branch gets, and also never gates. It logs which base it chose and why to `~/.copilot/zethus/logs/base-freshness.log`. Exit codes: `0` fresh, or `--as-is` · `1` stale, the agent brings the branch up to date first · `2` usage error · `3` no answer (the fetch failed), which is a stop. |
+| [`scripts/set-branch-base.py`](scripts/set-branch-base.py) | `.github/zethus/scripts/` | Sets one branch's entry in `branchModel.bases` and `branchModel.updates` (`--branch` takes a name or a glob; `--base`, `--update`, `--unset`, `--dry-run`). Edits the first config the scripts read as text, so only the entry it was asked about changes: key order, one-line objects, indentation and line endings stay, and a missing key is inserted beside its sibling. Checks the entry with `base-freshness.py`'s own resolver: a tie with another entry is refused (exit 2) and nothing is written, a glob it hides or is hidden by is warned. Refuses to create a config unless `--create`. Logs to `~/.copilot/zethus/logs/set-branch-base.log`. Exit codes: `0` done, or `--dry-run` · `2` usage error, a tie, or a config it can't edit safely. |
 | [`scripts/new-adr.py`](scripts/new-adr.py) | `.github/zethus/scripts/` | Creates `docs/adr/YYYY-MM-DD-slug.md` and adds its row to the ADR index. Ids are keyed by date, so parallel branches never collide. *Deciders* is the person `identity.py` resolves unless `--deciders` names someone else; with no one to name, or a placeholder, it writes nothing and exits 2. Optional `--question-class`, `--option`, `--spec`, `--config-key` and `--config-value` record which question the ADR answered, with what, in which spec or ticket, and which config key it maps to; with Mnemosyne installed they let the same answer in three ADRs across two specs surface as one "promote to standard?" question ([how](../mnemosyne/README.md#standards-the-same-answer-in-different-work)). |
 | [`scripts/new-spec.py`](scripts/new-spec.py) | `.github/zethus/scripts/` | `new-spec.py full\|minimum "Title"` creates `docs/specs/<slug>.md` as `DRAFT`, with *Owner* and *Requested by* resolved the same way (`--owner`, `--requester` to name others). |
 | [`scripts/identity.py`](scripts/identity.py) | `.github/zethus/scripts/` | Says who Zethus works for: config `identity.*` (most personal config first), then `git config user.name`, then `gh api user`, tried only when the others gave nothing. Logs each step and the winning source, never the values, to `~/.copilot/zethus/logs/identity.log`. `--save --name` stores the answer the person gave. [`scripts/_identity.py`](scripts/_identity.py) is the resolver the other scripts and the hook share. Exit codes: `0` resolved or saved · `1` not resolved, ask the person · `2` usage error. |
@@ -370,7 +373,7 @@ Zethus ships both:
 | Copilot CLI (1.0.105, 1.0.106-2) | `com.github.copilot/agents/` only, because `plugin.json` declares the Agent Plugins 1.0 `$schema` | `com.github.copilot/hooks/hooks.json` only |
 | IntelliJ's Copilot language server (plugin 1.20.0, server 1.555.7) | `agents/` at the plugin root | `hooks.json`, else `hooks/hooks.json`, at the root |
 
-With only the first layout, IntelliJ listed the 30 skills but no agent and no hook. Neither host
+With only the first layout, IntelliJ listed the 32 skills but no agent and no hook. Neither host
 reads the other's place, so nothing loads or fires twice there. `plugin.json` can't point IntelliJ
 at `com.github.copilot/` instead: the 1.0 schema is closed, and the CLI ignores unknown keys and
 logs each one as an error. The files under `com.github.copilot/` are the canonical ones, and the
@@ -386,7 +389,7 @@ reads both places, it would load the agreement twice.
   ran a bundled script from that root.
 - **IntelliJ:** its bundled language server, driven over stdio with a sandboxed home. It added a
   local marketplace, installed **zethus** through its own install call, and listed the `zethus`
-  agent, the `SessionStart` hook and all 30 skills. It only lists the hook; nothing here ran the
+  agent, the `SessionStart` hook and all 32 skills. It only lists the hook; nothing here ran the
   hook inside the IDE.
 - **VS Code:** nothing has been run, so its steps rest on its docs and settings screens.
 
@@ -637,6 +640,11 @@ repository, then ask.
 Where the config file lives is covered in [Config for user-level use](#config-for-user-level-use).
 The keys are the same in every location.
 
+To set up a new repo, ask for the [`zethus-setup-repo`](skills/zethus-setup-repo/SKILL.md) skill: it reads
+the repo, recommends a value and a reason for every key below, asks you with the question tool to
+confirm or change them, then writes the file and checks it. To set one branch's parent and update
+type, use [`zethus-branch-base`](skills/zethus-branch-base/SKILL.md).
+
 | Key | Used by | Meaning |
 |---|---|---|
 | `branchModel.base` | agent, `zethus-pr-description`, `docs-sync-check`, `base-freshness` | The default base: the integration branch. Default: `develop` if it exists, else the default branch. |
@@ -798,6 +806,13 @@ used `<base>` uses the branch's own:
 
 `base-freshness.py --base-for <branch>` prints the base a branch of that name gets, and why, without
 gating, and each run logs its choice. See [each branch has its own base](docs/per-branch-bases.md).
+
+**Setting an entry.** The [`zethus-branch-base`](skills/zethus-branch-base/SKILL.md) skill sets a
+branch's parent (`branchModel.bases`) and update type (`branchModel.updates`), for a name or a glob.
+It shows `--base-for` before and after, warns when the new entry ties with or hides another, and
+recommends merge unless the branch is unshared or the repo-wide `branchModel.update` says otherwise.
+It edits through [`scripts/set-branch-base.py`](scripts/set-branch-base.py), which changes only that
+entry and leaves the rest of the file as it was.
 
 ## Copilot formats used, and where they're documented
 
