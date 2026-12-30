@@ -125,7 +125,8 @@ drops the PR gate too: the next phase starts once the previous one is committed 
 branch with every local gate green. The branch is pushed as a backup, but no PR opens, not even a
 draft, until you say so; every backup push also requires its own approval. The spec marks those phases *on branch* or *committed*, never *in review*.
 See [the next phase can start with no PR open](docs/phase-advance-without-pr.md) and
-[Branch models](#branch-models).
+[Branch models](#branch-models). Keeping specs and ADRs out of the repository altogether, on such a
+repo, is specced but not built: [keep specs and ADRs local](docs/local-docs.md) (`DRAFT`).
 
 Each branch has a base of its own. `branchModel.base` is the default, the integration branch, and
 `branchModel.bases` maps a branch name or glob to another base, so a long-term-branch workflow
