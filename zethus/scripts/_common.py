@@ -14,15 +14,29 @@ then repository evidence, then ask. The first file found wins (``--config`` beat
 4. ``.claude/amphion.config.json`` — Amphion's config; the key names match wherever they overlap
    (``gates``, ``branchModel``, ``docSync``) — one project, one set of answers.
 5. ``~/.copilot/zethus/config.json`` — the user's defaults for every repo.
+
+Two keys are read the other way, from every file, most personal first
+(:func:`personal_config_candidates`): ``identity`` (``_identity.py``) and ``docs.localDir``
+(:func:`docs_root`). A team's committed config must not hide a person's own answer to either.
+
+**Where specs and ADRs live: :func:`docs_root`.** ``docs.localDir`` names a git-excluded folder
+inside the repo (``docs/local-docs.md``). Set, ``spec.dir`` and ``adr.dir`` are read relative to it;
+unset or ``""``, relative to the repo root, as they always were. In a linked worktree the folder is
+the **main checkout's**, so one store outlives every short-lived worktree, and the main checkout's
+untracked ``.copilot/zethus.config.json`` is read after the worktree's own (for this key only). A
+value that is absolute or climbs out of the repo is a :class:`UsageError`. Every script that reads
+or writes a spec or ADR asks this one resolver, so none of them can miss a spec that moved.
 """
 from __future__ import annotations
 
 import datetime as _dt
 import json
 import os
+import posixpath
 import re
 import subprocess
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 KIT_DIR = Path(__file__).resolve().parent.parent   # .../zethus, .github/zethus or ~/.copilot/zethus
 TEMPLATES_DIR = KIT_DIR / "templates"
@@ -45,6 +59,37 @@ def config_candidates(repo: Path) -> list[Path]:
               repo / ".claude" / "amphion.config.json",
               user_home() / "config.json"]
     return paths
+
+
+def personal_config_candidates(repo: Path, explicit: str | None = None,
+                               main: Path | None = None) -> list[Path]:
+    """Every config, most personal first: ``--config``, ``$ZETHUS_CONFIG``,
+    ``.copilot/zethus.config.json``, ``~/.copilot/zethus/config.json``, then the shared
+    ``.github/zethus.config.json`` and ``.claude/amphion.config.json``.
+
+    ``main`` is a linked worktree's main checkout: its untracked ``.copilot/zethus.config.json``
+    goes right after this checkout's own. Only :func:`docs_root` passes it.
+    """
+    paths: list[Path] = []
+    if explicit:
+        paths.append(Path(explicit) if Path(explicit).is_absolute() else repo / explicit)
+    env = os.environ.get(CONFIG_ENV, "").strip()
+    if env:
+        paths.append(Path(env) if Path(env).is_absolute() else repo / env)
+    paths.append(repo / ".copilot" / "zethus.config.json")
+    if main is not None:
+        paths.append(main / ".copilot" / "zethus.config.json")
+    paths += [user_home() / "config.json",
+              repo / ".github" / "zethus.config.json",
+              repo / ".claude" / "amphion.config.json"]
+    seen, unique = set(), []
+    for path in paths:
+        key = str(path.resolve()) if path.exists() else str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
 
 class RunLog:
     """A line-buffered run log. Never raises: a log that can't be written must not cost a run."""
@@ -197,6 +242,153 @@ def git(repo: Path, *args: str) -> subprocess.CompletedProcess | None:
         )
     except (FileNotFoundError, OSError):
         return None
+
+
+LOCAL_DOCS_KEY = "docs.localDir"
+
+
+def main_checkout(repo: Path) -> Path | None:
+    """The main checkout's root when ``repo`` is a linked worktree; else ``None``.
+
+    A linked worktree's ``--git-dir`` is ``<common>/worktrees/<name>``, apart from
+    ``--git-common-dir``. The main checkout is the common dir's parent when that dir is ``.git``;
+    a bare repo or a separate git dir has no main working tree to name, so that is ``None`` too.
+    """
+    proc = git(repo, "rev-parse", "--git-dir", "--git-common-dir")
+    if proc is None or proc.returncode != 0:
+        return None
+    lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    if len(lines) != 2:
+        return None
+    git_dir, common = ((Path(p) if Path(p).is_absolute() else repo / p).resolve() for p in lines)
+    if git_dir == common or common.name != ".git":
+        return None
+    return common.parent
+
+
+def local_dir_refusal(value: str) -> str:
+    """Why ``value`` can't be ``docs.localDir``, or ``""`` when it can: it must name a folder
+    inside the repo, so an absolute path, a drive, or a ``..`` that climbs out is refused. A
+    Windows drive or share (``C:/x``, ``\\\\host\\share``) is refused on every OS, since one config
+    can be read on both."""
+    if not value:
+        return ""
+    posix = value.replace("\\", "/")
+    if PurePosixPath(posix).is_absolute() or PureWindowsPath(value).drive \
+            or PureWindowsPath(value).is_absolute() or Path(value).is_absolute():
+        return "an absolute path; docs.localDir is a folder inside the repo"
+    depth = 0
+    for part in PurePosixPath(posix).parts:
+        depth += -1 if part == ".." else (0 if part == "." else 1)
+        if depth < 0:
+            return "climbs out of the repo with '..'; docs.localDir is a folder inside the repo"
+    if depth == 0:
+        return "names the repo root itself; docs.localDir is a folder inside the repo"
+    return ""
+
+
+@dataclass
+class DocsRoot:
+    """Where specs and ADRs live, and why. ``root`` is what ``spec.dir`` and ``adr.dir`` are
+    relative to: the repo root (committed docs) or the local folder (``local``)."""
+
+    repo: Path                   # the checkout the script runs in
+    checkout: Path               # the checkout holding the folder: ``repo``, or the main checkout
+    root: Path
+    local: bool
+    value: str = ""              # docs.localDir, normalised; "" means committed
+    source: str = ""             # the config that set it, as shown
+    overridden: list[str] = field(default_factory=list)
+
+    def spec_dir(self, config: dict, override: str | None = None) -> Path:
+        return self.root / (override or cfg(config, "spec.dir", "docs/specs"))
+
+    def adr_dir(self, config: dict, override: str | None = None) -> Path:
+        return self.root / (override or cfg(config, "adr.dir", "docs/adr"))
+
+    def show(self, path: Path) -> str:
+        """A path for output: repo-relative, or ``main checkout <path>`` in a linked worktree."""
+        if self.checkout != self.repo:
+            try:
+                inside = Path(path).resolve().relative_to(self.checkout.resolve()).as_posix()
+                return f"main checkout {inside}"
+            except ValueError:
+                pass
+        return rel(path, self.repo)
+
+    def describe(self) -> str:
+        """One line: where docs go and which config said so."""
+        if not self.local:
+            return "specs and ADRs are committed in the repo (docs.localDir is not set)"
+        line = (f"specs and ADRs are local, under {self.show(self.root)} (docs.localDir "
+                f"{self.value!r}, from {self.source})")
+        if self.overridden:
+            line += "; it overrides " + ", ".join(self.overridden)
+        return line
+
+
+def docs_root(repo: Path, explicit: str | None = None, log=None) -> DocsRoot:
+    """Resolve ``docs.localDir`` (see the module docstring). ``log`` is a :class:`RunLog` or
+    ``None``; each config read and the choice are logged, never any other key's value."""
+    log = log or (lambda _msg: None)
+    main = main_checkout(repo)
+    main_own = main / ".copilot" / "zethus.config.json" if main is not None else None
+
+    def shown(path: Path) -> str:
+        return f"main checkout {rel(path, main)}" if path == main_own else rel(path, repo)
+
+    found: list[tuple[str, str]] = []
+    for path in personal_config_candidates(repo, explicit, main):
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            log(f"docs root: config {shown(path)}: unreadable, skipped ({type(exc).__name__})")
+            continue
+        value = cfg(data, LOCAL_DOCS_KEY) if isinstance(data, dict) else None
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            log(f"docs root: config {shown(path)}: {LOCAL_DOCS_KEY} is not a string, ignored")
+            continue
+        found.append((value.strip(), shown(path)))
+        log(f"docs root: config {shown(path)}: {LOCAL_DOCS_KEY} = {value.strip()!r}")
+    if not found or not found[0][0]:
+        source = found[0][1] if found else ""
+        log(f"docs root: committed (repo root){', set empty by ' + source if source else ''}")
+        return DocsRoot(repo, repo, repo, False, "", source,
+                        [f"{w} = {v!r}" for v, w in found[1:]])
+    value, source = found[0]
+    why = local_dir_refusal(value)
+    if why:
+        log(f"docs root: refused {value!r} from {source}: {why}")
+        raise UsageError(f"{LOCAL_DOCS_KEY} {value!r} (from {source}) is {why}. Set it to a path "
+                         "relative to the repo root, such as .copilot/zethus")
+    value = posixpath.normpath(value.replace("\\", "/"))
+    checkout = main if main is not None else repo
+    result = DocsRoot(repo, checkout, checkout / value, True, value, source,
+                      [f"{w} = {v!r}" for v, w in found[1:]])
+    log(f"docs root: local {result.show(result.root)} from {source}"
+        + (" (main checkout's folder, from a linked worktree)" if main is not None else "")
+        + (f"; overrides {', '.join(result.overridden)}" if result.overridden else ""))
+    return result
+
+
+def ignored_paths(checkout: Path, paths: list[str]) -> set[str] | None:
+    """Which of ``paths`` (relative to ``checkout``, POSIX) git ignores; ``None`` when git can't
+    say (no git, not a work tree). Tracked files are never ignored, as git itself has it."""
+    if not paths:
+        return set()
+    try:
+        proc = subprocess.run(["git", "-C", str(checkout), "check-ignore", "-z", "--stdin"],
+                              input="\0".join(paths) + "\0", capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+    except (FileNotFoundError, OSError):
+        return None
+    if proc.returncode not in (0, 1):
+        return None
+    return {p for p in proc.stdout.split("\0") if p}
 
 
 HLA_HINT_RE = re.compile(r"high[- ]level architecture|^\s*(?:default stored-procedure disposition"
