@@ -511,9 +511,11 @@ interleaved, Idle priority, 4 threads, Python 3.14 on Windows 10:
 | `stop_guard`'s row, in-process | 0.018 | 0.503 | **+0.49** |
 | `approval_guard pre`, as a process | 211.5 | 231.9 | can't tell: 115 ms spread |
 | `stop_guard prompt`, as a process | 197.6 | 196.2 | can't tell: 45 ms spread |
-| `gate-remediation-check`, as a process | 315.5 | 297.9 | can't tell: 164 ms spread |
+| One script (the spec checker), as a process | 315.5 | 297.9 | can't tell: 164 ms spread |
 
-Every in-process cost is inside the 2 ms budget. A process start varies by far more than 2 ms, so
+The process-run script is the spec checker that reads a spec's remediation section. It runs on
+an empty repo, so the row is a process start plus its log. Every in-process cost is inside the
+2 ms budget. A process start varies by far more than 2 ms, so
 the three process rows can't show logging's share. What they do show is the hook spawn cost
 (F8): about 200 ms per hook run on this machine, which is about 0.4 s per tool call for
 `approval_guard`'s `pre` and `post`. Logging is not the cost there. Merging those hooks is still
