@@ -1,15 +1,16 @@
 # Keep specs and ADRs local: `docs.localDir`
 
-**Status:** DRAFT · **Owner:** Ceryce Armstrong · **Date:** 2026-12-29 · **Related:**
+**Status:** DRAFT (every question answered, not signed off) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-29 · **Related:**
 [`phase-advance-without-pr.md`](phase-advance-without-pr.md), [`phase-advance-on-push.md`](phase-advance-on-push.md),
 [the config chain](../README.md#config-for-user-level-use), [`identity-of-the-person.md`](identity-of-the-person.md)
 
 **Requested by:** Ceryce Armstrong · **Signed off:** not yet · **Written by:** Claude Code (AI agent)
 
 > Spec only. Nothing here is built. Every fact below is cited at commit `b04960d` (the tip of
-> `develop` when this was written). Where local docs live is decided (Ceryce's ruling,
-> 2026-12-29, [below](#decisions)); the rest is the author's proposal until she rules on the
-> [open questions](#open-questions).
+> `develop` when this was written). Where local docs live, and all ten
+> [open questions](#open-questions), are decided: Ceryce's rulings, 2026-12-29, are under
+> [Decisions](#decisions). The spec is still `DRAFT` because it is not signed off, and sign-off is
+> hers.
 
 ## The ask
 
@@ -66,8 +67,8 @@ the ADR index, F1, F2). The ask needs it to be zero.
 | F26 | No Zethus skill or script runs `git clean` | — | `grep -rn "git clean" zethus` over `*.md` and `*.py`: no hit outside this spec |
 
 **What this research did not cover:** whether each Copilot surface lets the agent's `read` and
-`edit` tools reach the main checkout's folder from a linked worktree without a prompt. That only
-matters if [question 2](#open-questions) picks the main checkout, and Phase 0 measures it then.
+`edit` tools reach the main checkout's folder from a linked worktree without a prompt.
+[Question 2](#decisions) chose the main checkout, so Phase 0 measures this.
 Amphion's own skills were not read, beyond knowing that they share some config keys with Zethus.
 The modernization artefacts and the session-review report were not traced, because they are out
 of scope.
@@ -79,8 +80,9 @@ of scope.
    check would pass leaks (F11), and the PR body would link a file the reviewer can't open (F17).
    This changes **Design**: one resolver that every reader and writer asks.
 2. An excluded folder is easy to lose: worktree removal and `git clean -fdx` delete it without a
-   word (F7). A config file is cheap to re-create; a signed-off spec isn't. This adds
-   [question 5](#open-questions), and the warnings in **What changes**.
+   word (F7). A config file is cheap to re-create; a signed-off spec isn't. This raised
+   question 5, ruled yes: the folder becomes its own git repo ([Decisions](#decisions)). It also
+   added the warnings in **What changes**.
 3. A personal config would seem enough to opt one repo in. It isn't, twice over: on a repo with a
    committed Zethus config, the committed file is read first and alone (F4), and in a linked
    worktree the untracked per-repo file isn't read at all (F9). Without a fix, a linked worktree
@@ -91,9 +93,9 @@ of scope.
 
 ### Approach
 
-One new key, `docs.localDir`, holds the path of a **git-excluded folder inside the repo**. When it
-is set, specs and ADRs live under it; `spec.dir` and `adr.dir` keep their meaning, relative to that
-folder instead of the repo root. With the suggested value `.copilot/zethus`, a spec is at
+One new key, `docs.localDir`, holds the path of a **git-excluded folder inside the repo**. It is
+one key for both kinds ([question 6](#decisions)): when it is set, specs and ADRs live under it;
+`spec.dir` and `adr.dir` keep their meaning, relative to that folder instead of the repo root. With the suggested value `.copilot/zethus`, a spec is at
 `.copilot/zethus/docs/specs/<slug>.md` and an ADR at `.copilot/zethus/docs/adr/<id>.md`, and the
 relative links between them (`../adr/…`) work exactly as they do in a committed `docs/`.
 
@@ -116,8 +118,8 @@ byte what it gets today: the same paths, the same hook text, the same PR body.
 
 | Option | What it means | What it costs | |
 |---|---|---|---|
-| **A — a git-excluded folder in the repo, path in config** | `docs.localDir`, e.g. `.copilot/zethus`, excluded in `.git/info/exclude` | `git worktree remove` and `git clean -fdx` delete it silently (F7); [question 5](#open-questions) and the warnings answer that. A fresh clone starts empty. If the exclude line goes missing, `git add -A` would commit it, so Zethus checks before every write | **Chosen.** Inside the workspace, so every Copilot surface's tools and the person's editor read and edit it with no prompt. One exclude line covers every worktree (F6), and with `.copilot/zethus` it is the same line that already keeps the per-repo config untracked (F5) |
-| B — a user-level folder per repo | `~/.copilot/zethus/repos/<repo key>/` | Outside the workspace: the agent's own tools may prompt or refuse on some surfaces. Needs a stable key per repo, which a rename or a new remote breaks | Rejected: Ceryce prefers the folder in the repo. It would have survived every git operation, which is why question 5 exists |
+| **A — a git-excluded folder in the repo, path in config** | `docs.localDir`, e.g. `.copilot/zethus`, excluded in `.git/info/exclude` | `git worktree remove` and `git clean -fdx` delete it silently (F7); [questions 2 and 5](#decisions) and the warnings answer that. A fresh clone starts empty. If the exclude line goes missing, `git add -A` would commit it, so Zethus checks before every write | **Chosen.** Inside the workspace, so every Copilot surface's tools and the person's editor read and edit it with no prompt. One exclude line covers every worktree (F6), and with `.copilot/zethus` it is the same line that already keeps the per-repo config untracked (F5) |
+| B — a user-level folder per repo | `~/.copilot/zethus/repos/<repo key>/` | Outside the workspace: the agent's own tools may prompt or refuse on some surfaces. Needs a stable key per repo, which a rename or a new remote breaks | Rejected: Ceryce prefers the folder in the repo. It would have survived every git operation, which is why question 5 was asked |
 | C — inside the git directory | `$(git rev-parse --git-common-dir)/zethus/docs/`, the way `baseline-gates` keeps its record | Hidden inside `.git`: editors and Copilot's search skip it, so neither the person nor the agent browses it easily | Rejected. A spec the person can't easily open fails the sign-off step |
 | D — B, linked into the workspace | B's folder, with an excluded junction or symlink pointing to it | B's key plus A's exclude setup. Untested: how `git clean` and `git worktree remove --force` treat a junction on Windows | Rejected |
 
@@ -130,23 +132,26 @@ and ADR ids are date-keyed, so parallel work doesn't collide there either.
 **Across worktrees.** Each worktree has its own working tree, so a relative `docs.localDir` names a
 different folder in each. Zethus's own rule puts parallel tasks in separate, short-lived worktrees
 (`zethus/copilot-instructions.md:96`), and removing one deletes its folder (F7). The ADR record is
-repo-wide and grows over months. So [question 2](#open-questions) proposes that a linked worktree
-uses the **main checkout's** folder, found from `git rev-parse --git-common-dir`: one store per
-clone, outliving every worktree.
+repo-wide and grows over months. So a linked worktree uses the **main checkout's** folder, found
+from `git rev-parse --git-common-dir`: one store per clone, outliving every worktree
+([question 2](#decisions)). If Phase 0's probe finds that the agent's tools can't reach that folder
+from a linked worktree without a prompt, the worktree uses its own folder instead, and Zethus warns
+before the task ends.
 
 **Backup and history.** Committed docs get history from git, local docs don't, and `git clean -fdx`
-is a common reset. [Question 5](#open-questions) proposes making the folder a git repo of its own,
-with no remote: that gives history and survives `git clean -fdx` (F8). Nothing in Zethus runs
-`git clean` (F26).
+is a common reset. So the folder is a git repo of its own, with no remote
+([question 5](#decisions)), built in Phase 3: that gives history and survives `git clean -fdx`
+(F8). Nothing in Zethus runs `git clean` (F26).
 
 ### How the setting is chosen
 
-- **The key.** `docs.localDir`: a path relative to the checkout's root (question 2 says which
-  checkout). An absolute path, or one that leaves the repo, is a usage error: the decision is a
-  folder in the repo. `spec.dir` and `adr.dir` are read relative to it.
+- **The key.** `docs.localDir`: a path relative to the checkout's root, which in a linked worktree
+  is the main checkout's ([question 2](#decisions)). An absolute path, or one that leaves the
+  repo, is a usage error: the decision is a folder in the repo. `spec.dir` and `adr.dir` are read
+  relative to it.
 - **The default value to suggest.** `.copilot/zethus`, because the README's recipe already
   excludes `.copilot/` for the per-repo config (F5), so one exclude line covers both
-  ([question 3](#open-questions)).
+  ([question 3](#decisions)).
 - **Read most personal first, like `identity`.** Every other key is the first config found, with
   the committed file read first (F4). That would make this key useless where it matters most: a
   repo whose committed config the person doesn't control. So `docs.localDir`, like `identity`, is
@@ -154,7 +159,7 @@ with no remote: that gives history and survives `git clean -fdx` (F8). Nothing i
   `.copilot/zethus.config.json`, `~/.copilot/zethus/config.json`, then `.github/zethus.config.json`
   and `.claude/amphion.config.json`, reusing `identity_config_candidates` rather than a second
   copy of that order. When a personal value overrides a committed one, the session
-  announcement and the script output say so ([question 1](#open-questions)).
+  announcement and the script output say so ([question 1](#decisions)).
 - **In a linked worktree,** the resolver also reads the main checkout's untracked
   `.copilot/zethus.config.json`, after the worktree's own and before the user-level file, so the
   setting doesn't silently vanish (F9). That covers this key only; changing how every key is read
@@ -176,7 +181,7 @@ with no remote: that gives history and survives `git clean -fdx` (F8). Nothing i
   tracked)`. The ADR index goes with the ADRs.
 - A new `docs-location.py --exclude` appends the line to that exclude file, once, and logs it. The
   agent runs it itself and says so in one line: it changes one local file in `.git`, which no one
-  else sees ([do the work yourself](do-the-work-yourself.md), [question 4](#open-questions)).
+  else sees ([do the work yourself](do-the-work-yourself.md), [question 4](#decisions)).
 - `new-adr.py` hands Mnemosyne a pointer marked local (`local:docs/adr/<id>.md`), so a lesson
   promoted to a shared store doesn't name a file other clones lack (F21).
 - Each logs the resolver's choice to its existing run log.
@@ -184,15 +189,18 @@ with no remote: that gives history and survives `git clean -fdx` (F8). Nothing i
 **Readers: phase gates that look for a spec.**
 
 - `run-local-gates` reads `push-red` waivers from the local folder and from the tracked `spec.dir`,
-  the union of both (F12, [question 9](#open-questions)). A waiver found only locally is honoured,
-  and the output says the ruling is local, so the PR body states it in full.
+  the union of both (F12, [question 9](#decisions)); writers write only to the local folder. A
+  waiver found only locally is honoured, and the output says the ruling is local, so the PR body
+  states it in full.
 - `gate-remediation-check` with no arguments checks the live specs in both places (F13).
 - `baseline-gates.py scope` exempts the tracked `spec.dir` only in committed mode (F14). With local
   docs, a tracked change under `docs/specs/` is no longer exempt: it is a file no finding names.
 - `implement-phase` step 6 updates the spec where the resolver says, and says so: in local mode the
-  phase's commits carry no spec, and its *As built* list is written in the local folder (F15, F16).
+  phase's commits carry no spec and their messages say nothing about it
+  ([question 10](#decisions)), and its *As built* list is written in the local folder (F15, F16).
   The precondition (the spec is `SIGNED-OFF` or `PARTIAL`) reads the same spec.
-- The stop guard and the approval guard need nothing (F19).
+- The stop guard and the approval guard need nothing (F19). The approval guard gains no leak check
+  either: `--local-leaks` runs in the script and the skills only ([question 7](#decisions)).
 
 **Pointers stay honest: `docs-pointer-check`.**
 
@@ -212,16 +220,16 @@ with no remote: that gives history and survives `git clean -fdx` (F8). Nothing i
   all checked, since the folder is inside the repo.
 
 **PR descriptions.** In local mode, `zethus-pr-description` and `templates/pr.md` don't link or
-name the spec or an ADR (F17). The body says the spec is kept locally, then carries what a reviewer
-needs from it, inline: the problem in two or three lines, which phase this is, each decision this
+name the spec or an ADR (F17). The body says the spec is kept locally
+([question 8](#decisions)), then carries what a reviewer needs from it, inline: the problem in two or three lines, which phase this is, each decision this
 PR relies on as its one-sentence decision with the options it beat, and any gate ruling as its full
 row. A decision that binds the team must reach them in something they can read (F22), and in local
 mode that is the PR body. Stories from `spec-to-stories` cite the spec by title, not by path (F23).
 
 **Session-start hook.** When `docs.localDir` is set, the announcement gains one line after the
 config order: where specs and ADRs go and which config set it; that no tracked file, commit message
-or PR body links or names them; and that `git clean -ffdx` (or `-fdx`, unless question 5's own repo
-is in place) and removing a worktree that holds the folder delete them. If `git check-ignore` says
+or PR body links or names them; and that `git clean -ffdx` (or `-fdx`, until Phase 3 makes the
+folder its own repo) and removing a worktree that holds the folder delete them. If `git check-ignore` says
 the folder is not ignored, the line says so and names the exclude file. A repo on the default gets
 the same text as today (F18).
 
@@ -247,8 +255,8 @@ the same text as today (F18).
 
 ### What it does not stop
 
-- `git clean -ffdx`, or deleting the clone, removes the local docs. Question 5 makes the ordinary
-  `git clean -fdx` safe, not those.
+- `git clean -ffdx`, or deleting the clone, removes the local docs. Phase 3's own repo
+  ([question 5](#decisions)) makes the ordinary `git clean -fdx` safe, not those.
 - A person pasting a local path into a commit by hand, outside Zethus, is caught only if it reaches
   a line `--local-leaks` scans before the push.
 - A spec on one machine is not on another. Local means local.
@@ -262,10 +270,10 @@ phase logs what it builds, in the script's run log.
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0 | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). If question 2 picks the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table, if run |
+| 0 | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
 | 1 | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
 | 2 | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
-| 3 | If question 5 says so: the folder as its own git repo, no remote. `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed; question 5 | Its tests, including F8's probe as a test |
+| 3 | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -330,61 +338,50 @@ fail. Drop the main-checkout lookup, and the linked-worktree test must fail.
 - **Stories, constitutions, rule ledgers, fixture manifests, session-review reports:** they have
   their own keys and readers, and the ask named specs and ADRs. Each can follow the same resolver
   later, one at a time.
-- **Syncing local docs between machines, or a private remote:** local means one machine. Question 5
-  covers history on that machine.
+- **Syncing local docs between machines, or a private remote:** local means one machine. The
+  folder's own repo (question 5) has no remote, and covers history on that machine only.
 - **Reading every key from the main checkout's config in a linked worktree:** this spec does it for
   `docs.localDir` only. Doing it for every key changes config resolution for everyone.
 - **Moving docs already committed** into the folder, or back: a person's call, with git, on their own
   branch.
 - **An approval-guard check on leaks:** the script and the skills run `--local-leaks` before every
-  push and PR. A hook check is worth adding only if a leak gets past them (question 7).
+  push and PR. A hook check is worth adding only if a leak gets past them ([question 7](#decisions)).
 
 ## Open questions
 
+All ten are answered. Ceryce ruled on each, 2026-12-29, on a Telegram picker, and each time chose
+the option the spec recommended. Each ruling, with its reason and its cost, is under
+[Decisions](#decisions). The ADRs are written at sign-off.
+
 1. **How is `docs.localDir` read?** Options: most personal first, like `identity` / first found,
    like every other key / most personal first, but a committed value wins if it is set.
-   **Recommended: most personal first**, because the ask's case is a repo whose committed config
-   the person doesn't control (F4). The cost: a person can keep docs local on a team that wants
-   them committed. The announcement makes that visible but doesn't stop it. · Decides: Ceryce
+   **DECIDED (2026-12-29, ADR at sign-off): most personal first, like `identity`.** · Decided by:
+   Ceryce
 2. **In a linked worktree, which folder?** Options: the main checkout's folder / the worktree's
-   own. **Recommended: the main checkout's**, because Zethus puts each task in a short-lived
-   worktree, removing it deletes its folder (F7), and the ADR record must outlive the task. The
-   cost: from a linked worktree, that folder is outside the workspace, so Phase 0 checks the tools
-   reach it without a prompt at each step. If they don't, use the worktree's own folder and warn
-   before the task ends. · Decides: Ceryce
+   own. **DECIDED (2026-12-29, ADR at sign-off): the main checkout's folder.** · Decided by: Ceryce
 3. **What value does the setup skill suggest?** Options: `.copilot/zethus` / `.zethus` / none, the
-   person names it. **Recommended: `.copilot/zethus`**, because `.copilot/` is already excluded for
-   the per-repo config (F5), so one exclude line covers both, and it keeps Zethus's local files in
-   one place. · Decides: Ceryce
+   person names it. **DECIDED (2026-12-29, ADR at sign-off): `.copilot/zethus`.** · Decided by:
+   Ceryce
 4. **Who adds the exclude line?** Options: the agent runs `docs-location.py --exclude` itself and
-   says so / it asks first, with the question tool / the person adds it. **Recommended: the agent,
-   itself**, because it changes one local file no one else sees, can be undone by deleting a line,
-   and asking would make a wall of work the agent can do ([why](do-the-work-yourself.md)).
-   · Decides: Ceryce
+   says so / it asks first, with the question tool / the person adds it. **DECIDED (2026-12-29,
+   ADR at sign-off): the agent adds it itself and says so.** · Decided by: Ceryce
 5. **Is the folder a git repo of its own?** Options: yes, no remote, committed at each script write
-   and each phase's end / a plain folder. **Recommended: yes**, because the chosen folder is lost
-   to the ordinary `git clean -fdx` (F7) and keeps no history, and a nested repo fixes both (F8)
-   with the `git()` helper the scripts already use. The cost: one more commit step per phase, in a
-   repo that is never pushed, so it needs no approval. · Decides: Ceryce
+   and each phase's end / a plain folder. **DECIDED (2026-12-29, ADR at sign-off): yes, its own git
+   repo with no remote.** · Decided by: Ceryce
 6. **One key for both, or one per kind?** Options: one `docs.localDir` for specs and ADRs /
-   separate keys. **Recommended: one key**, because the ask names both and gives no case for
-   splitting them. Separate keys can come later without a rewrite. · Decides: Ceryce
+   separate keys. **DECIDED (2026-12-29, ADR at sign-off): one key for both.** · Decided by: Ceryce
 7. **Should the approval guard also refuse a push or PR that names a local doc?** Options: script
-   and skills only / also in the hook. **Recommended: script and skills only**, because the hook is
-   already the most delicate part of the plugin, and `--local-leaks` runs before every push and PR.
-   Add the hook check if a leak gets through. · Decides: Ceryce
+   and skills only / also in the hook. **DECIDED (2026-12-29, ADR at sign-off): script and skills
+   only.** · Decided by: Ceryce
 8. **What does a PR body say about a local spec?** Options: "kept locally" plus the inline summary
-   above / nothing about the spec / the whole spec pasted in. **Recommended: the inline summary**,
-   because the reviewer needs the decisions and rulings, not the research tables, and the PR is the
-   only shared record (F22). · Decides: Ceryce
+   / nothing about the spec / the whole spec pasted in. **DECIDED (2026-12-29, ADR at sign-off):
+   that it is kept locally, plus the inline summary.** · Decided by: Ceryce
 9. **A repo with committed specs switches to local: what do readers read?** Options: both the
-   folder and the tracked `spec.dir` / only the folder. **Recommended: both**, because a committed,
-   signed-off spec's `push-red` waiver still applies, and losing it would block a push the person
-   allowed (F12). Writers write only to the folder. · Decides: Ceryce
-10. **Does a phase commit carry anything about its local spec?** Options: nothing / a one-line "spec
-    kept locally" in the commit body. **Recommended: nothing**, because the commit message already
-    says what changed and why, and a pointer to a file nobody can open tells a reviewer nothing.
-    · Decides: Ceryce
+   folder and the tracked `spec.dir` / only the folder. **DECIDED (2026-12-29, ADR at sign-off):
+   readers read both; writers write only to the folder.** · Decided by: Ceryce
+10. **Does a phase commit carry anything about its local spec?** Options: nothing / a one-line
+    "spec kept locally" in the commit body. **DECIDED (2026-12-29, ADR at sign-off): nothing.**
+    · Decided by: Ceryce
 
 ## Decisions
 
@@ -392,8 +389,46 @@ fail. Drop the main-checkout lookup, and the linked-worktree test must fail.
   `zethus.config.json`.** Ceryce's ruling, 2026-12-29, paraphrased. The user-level folder per
   repo is the rejected alternative. Excluded through `.git/info/exclude`, never a committed
   `.gitignore`. This repo commits its own docs, so the ADR is written as a record beside this spec
-  at sign-off, with the answers to the questions above.
+  at sign-off, together with the ten rulings below.
 - **Item 2 needs no new work.** Ceryce confirmed, 2026-12-29, that `pr-later` already covers it.
+
+The rulings on the [open questions](#open-questions), all given by Ceryce on 2026-12-29 on a
+Telegram picker. Each reason is the one the spec gave for the option she chose.
+
+1. **`docs.localDir` is read most personal first, like `identity`.** Because the ask's case is a
+   repo whose committed config the person doesn't control, and first-found would read that
+   committed file alone (F4). The cost: a person can keep docs local on a team that wants them
+   committed. The announcement makes that visible but doesn't stop it.
+2. **A linked worktree uses the main checkout's folder.** Because Zethus puts each task in a
+   short-lived worktree, removing it deletes its folder (F7), and the ADR record must outlive the
+   task. The cost: from a linked worktree, that folder is outside the workspace. Phase 0 checks
+   that the agent's tools reach it without a prompt at each step. If they don't, the worktree uses
+   its own folder and Zethus warns before the task ends.
+3. **The setup skill suggests `.copilot/zethus`.** Because `.copilot/` is already excluded for the
+   per-repo config (F5), so one exclude line covers both, and it keeps Zethus's local files in one
+   place.
+4. **Zethus adds the exclude line itself and says so,** by running `docs-location.py --exclude`.
+   Because it changes one local file no one else sees, deleting a line undoes it, and asking would
+   build a wall of work the agent can do ([why](do-the-work-yourself.md)).
+5. **The folder is its own git repo, with no remote,** committed at each script write and at each
+   phase's end (Phase 3). Because the chosen folder is lost to the ordinary `git clean -fdx` (F7)
+   and keeps no history, and a nested repo fixes both (F8) with the `git()` helper the scripts
+   already use. The cost: one more commit step per phase, in a repo that is never pushed, so it
+   needs no approval.
+6. **One key, `docs.localDir`, covers specs and ADRs.** Because the ask names both and gives no
+   case for splitting them. Separate keys can come later without a rewrite.
+7. **Leak checks stay in the script and the skills; the approval guard gains none.** Because the
+   hook is already the most delicate part of the plugin, and `--local-leaks` runs before every push
+   and PR. A hook check is added only if a leak gets through.
+8. **A PR body says the spec is kept locally, and carries an inline summary.** That summary is the
+   problem, the phase, each decision the PR relies on, and any gate ruling. Because the reviewer
+   needs the decisions and rulings, not the research tables, and the PR is the only shared record
+   (F22).
+9. **After a switch to local docs, readers read both the folder and the tracked `spec.dir`;
+   writers write only to the folder.** Because a committed, signed-off spec's `push-red` waiver
+   still applies, and losing it would block a push the person allowed (F12).
+10. **A phase's commits carry nothing about its local spec.** Because the commit message already
+    says what changed and why, and a pointer to a file nobody can open tells a reviewer nothing.
 
 ## Docs updated in this change
 
