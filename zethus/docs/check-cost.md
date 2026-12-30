@@ -1,6 +1,6 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** DRAFT (not signed off; 4 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** DRAFT (not signed off; 5 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
@@ -304,25 +304,50 @@ suite runs on the measured machine, each run adds 81 ADR runs in throwaway repos
 appears up to 24 times. That is what the log shows as repeated writes of one ADR. Wherever it
 doesn't run, the number needs another explanation, and the re-measure below separates the two.
 
-**Why ADR writing can still feel slow.** `new-adr` itself is short (F15). An ADR is then finished
-by the agent in its editor, in steps 2 to 8 of the skill: decision, context, options,
-consequences, *Enforced where*, *Revisit when*, links. Each edit is a tool call, and each tool call
-starts `approval_guard` twice (F8). If the agent fills those sections one edit at a time, an ADR
-costs perhaps eight edits and sixteen hook starts, before the model's own time. That is a
-hypothesis. `approval-guard.log` can test it today, because its event rows hold the edit tool's
-clipped arguments, including the path, by session (`approval_guard.py:769-786`).
+**Why ADR writing feels slow: the edits after `new-adr`, and the ones that fail.** `new-adr` itself
+is short (F15). It writes the template with only the header filled in. The agent then finishes the
+ADR in its editor, in steps 2 to 8 of the skill: decision, context, options, consequences,
+*Enforced where*, *Revisit when*, links, and for a superseding ADR an edit of the old record too.
+Ceryce's own observation, in her ruling on [question 5](#decisions), paraphrased: the agent keeps
+struggling to edit files, and ADRs most of all. It can't work out how to make an edit, an edit
+doesn't land, a change rewrites the whole file instead of editing it, or a patch file fails to
+apply. So the slowness she feels comes from those failed edits and their retries, not from
+`new-adr`. Each edit also starts `approval_guard` twice (F8), so a retried edit costs its hook
+starts again. `approval-guard.log` can count both today. Its `pre` rows hold the edit tool's
+clipped arguments, including the path, and its `post` rows hold the clipped result, by session
+(`approval_guard.py:769-786`).
 
-**Fix:**
+**Fix:** the edits go, rather than getting faster. The agent composes the whole ADR and `new-adr`
+writes it in one call, so no ADR file is ever edited after it is written.
 
-1. **Now:** stop the test leak (§3). Give `new-adr` its own log with a duration and step timings,
-   so its runs are countable and its own time is known.
-2. **Measured:** the re-measure counts, per ADR, the edit calls on its path and their wall time
-   (the time between each pair's `pre` and `post` rows). It reports `new-adr`'s own time beside
-   them.
-3. **If the edits dominate** ([question 5](#questions-for-ceryce)): `new-adr --body-file <md>`
-   writes the whole record in one call. The skill's steps 2 to 7 become "compose these sections,
-   then run it once", so an ADR is one tool call and one write. The template still governs its
-   headings. A body missing one is refused, naming the missing heading.
+1. **`new-adr --body-file <md>`** (Phase 4, built straight after Phase 0). The body file holds
+   every section from *Decision* to *Revisit when*, composed whole by the agent. It is a new
+   scratch file outside the repo, made with one create and never edited, or `-` for stdin. The
+   header rows the template leaves for the agent today come from flags: `--source` and
+   `--enforced-where`, beside the existing `--deciders`, `--status`, `--question-class` and
+   `--option`.
+2. **Validated before anything is written.** The body has every `##` heading of the ADR template
+   (`zethus/templates/adr.md`), in the template's order. No section is empty or still holds the
+   template's guidance text. The options table has exactly one row marked **Chosen**. No `{{…}}`
+   placeholder is left, and `--source` and `--enforced-where` are given. A body that fails is
+   refused with exit 2, and the error names each problem: the missing heading, the empty section,
+   the count of **Chosen** rows. Nothing is written, so the ADR path stays free and the fix is to
+   re-create the body file whole and run the same command again.
+3. **Never a half-written file.** The ADR is written to a temporary file beside it, then moved into
+   place only if its name is still free (F11's refusal to overwrite stays). The index row and the
+   capture candidate follow, in that order. A failure after the ADR is in place says which step
+   failed, and the ADR on disk is whole. A refusal or a crash before then leaves no ADR file at all.
+4. **A superseding ADR in the same call.** `--supersedes <id>` sets the old record's *Superseded
+   by* and status, and updates both index rows, through the same temporary-file-and-rename. So
+   *Changing a decision* in the skill needs no edit of an accepted ADR either.
+5. **The skill's flow.** Steps 2 to 7 of `write-adr` become "compose the whole body, then run
+   `new-adr --body-file` once". Step 8's links are edits of the spec and the PR, not of the ADR,
+   and stay. Running `new-adr` with no `--body-file` still writes the template as today, so
+   nothing else breaks, but the skill no longer uses it.
+6. **Measured, so the change can be judged.** Phase 0 gives `new-adr` its own log with a duration
+   and step timings. The re-measure counts, per ADR file, the edit calls on its path, the ones that
+   failed or were retried, and whole-file overwrites ([How to re-measure](#how-to-re-measure)). The
+   target is no edit on an ADR file after `new-adr` writes it.
 
 PR #106 adds a commit in the local docs repo to every write (F25). The new log times that step too.
 
@@ -339,7 +364,7 @@ merge them in first (F25).
 | 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment | A refusal is seen where it was lost. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
-| 4 | `new-adr --body-file`, only if question 5 is answered B, or if the re-measure shows edits dominate | An ADR can be written in one call | Phase 0's numbers | Its tests; the re-measure's ADR rows |
+| 4 | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -388,6 +413,11 @@ None needed.
 | 3 | An exit-3 survey is never reused; an entry past the cache age (24 hours by default, or `baselineGates.cacheHours`) is a miss and is deleted | unit | F4 and F21's bounds |
 | 3 | Two worktrees of one clone at one commit: the second hits | integration | The commonest repeat (F2) is covered |
 | 3 | `run-local-gates` never reads the cache | unit | Stage 6 stays a real run |
+| 4 | A complete body file writes an ADR whose sections, header rows and index row match it, in one run | unit | An ADR is one call |
+| 4 | A body missing a heading, with an empty or untouched section, with zero or two **Chosen** rows, or a run without `--source` or `--enforced-where`, exits 2, names each problem, and leaves no ADR file and no index row | unit | A refusal never leaves a half-written file, and the retry is the same command |
+| 4 | A failure injected while writing the temporary file leaves no ADR file; an existing ADR path is still refused | unit | Never a partial ADR, and F11 holds |
+| 4 | `--supersedes` sets the old record's *Superseded by* and status and both index rows, with no other change to the old file | unit | A superseding ADR needs no edit either |
+| 4 | The write-adr skill tells the agent to compose the whole body and run `new-adr --body-file` once, and no longer to fill sections by editing | unit | The flow changed where the agent reads it |
 
 ## Rollout and rollback
 
@@ -417,8 +447,18 @@ millisecond stamps are the ones written after Phase 0.
    same key**.
 3. **The ADR count.** It splits `new-adr` runs into `--deciders` given explicitly (the tests'
    fingerprint, F13) and resolved. After Phase 0 the suite writes none, so the count is the
-   agent's real ADRs. For each ADR it also reports the edit calls on its path and their wall time,
-   from `approval-guard.log`.
+   agent's real ADRs. It splits them again into written with `--body-file` and without, and counts
+   `--body-file` refusals by the problem named. For each ADR file it reports, from
+   `approval-guard.log`, the tool calls on its path after `new-adr` wrote it, and their wall time
+   (each pair's `pre` to `post` rows):
+   - **edit calls**, all of them;
+   - **failed edits**, whose `post` row's result reports the edit didn't land;
+   - **retried edits**, an edit on the same path after a failed one;
+   - **whole-file overwrites**, a create or full write on the ADR's path once it exists;
+   - **failed patches**, a shell command applying a patch that names the path and exits nonzero.
+
+   Where a host's result doesn't say whether an edit landed, the count reads *unknown*, never zero.
+   These counts are kept after Phase 4 is built, so its effect can be judged on the next window.
 4. **Table B:** `session-review.py list`, then
    `session-review.py scan --select all --max-sessions <n>`, with `<n>` at least the listed count.
    The report's *Time by stage* section is Table B. If the scan refuses, its code is on stdout and
@@ -441,6 +481,7 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 | `new-adr` lines written by one test-suite run into the real log | 162 (81 runs) | 0 |
 | Table B cells measured | 0 of 18 | 18, where the session store has timestamps |
 | `session-review` refusal reasons that reach the caller | 0 of 2 | every one, with a code, on stdout and in the log |
+| Edits on an ADR file after `new-adr` writes it, and how many failed, were retried or overwrote the file | not measured | 0 for every ADR written with `--body-file` |
 
 ## Out of scope
 
@@ -455,6 +496,12 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 - **Hook spawn cost.** Two interpreter starts per tool call (F8) may turn out to be the biggest
   cost. This spec measures it. Merging the `pre` and `post` hooks, or a resident helper, would be
   a spec of its own.
+- **The same edit trouble outside ADRs.** Ceryce's observation behind question 5 is about editing
+  files in general, with ADRs the worst case: edits that don't land, whole-file rewrites, patches
+  that don't apply. Specs and code suffer it too. `--body-file` ends it for ADRs only, because an
+  ADR can be composed whole. Other files are edited in place, so they need their own fix. The
+  re-measure's failed, retried and overwrite counts could run over every path, not only ADR files,
+  to size it. That is a follow-up spec, not this one.
 
 ## Questions for Ceryce
 
@@ -518,6 +565,10 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
      skill's flow changes before anyone knows that is where the time goes, and if the cost is
      elsewhere, such as hook starts or the model, it buys little.
 
+   **RULED (2026-12-30 12:10 CT, Telegram picker): "Build new-adr --body-file now", option B,
+   against the recommendation.** Recorded under [Decisions](#decisions), with her reason. ·
+   Decided by: Ceryce
+
 ## Decisions
 
 - **The fixes are specced, rather than built straight off the measurement.** Ceryce's choice,
@@ -554,6 +605,21 @@ that option. A ruling that reopens or amends a standing record is also written i
    lost once already (F18), and the re-measure needs to count refusals. The cost: a second file on
    disk, and the guarantee becomes one report plus a checked log, recorded as an
    [amendment to `session-review-guarantee.md`](session-review-guarantee.md#amendment-2026-12-30-one-report-plus-a-checked-run-log).
+5. **Build new-adr --body-file now** (12:10 CT, option B, not the recommended option). Phase 4
+   runs straight after Phase 0 and is not gated on the re-measure (§4). Her reason, given at 12:11
+   CT and paraphrased: the agent keeps struggling to edit files, ADRs most of all. It can't work
+   out how to edit, an edit doesn't land, a change rewrites the whole file, or a patch fails to
+   apply. So the slowness she feels is failed edits, not `new-adr`. The design follows from that
+   reason: the agent composes the
+   whole ADR, `new-adr` validates it and writes it in one call, and no ADR file is edited
+   afterwards, a superseded one included. A refusal names each problem and writes nothing. The
+   cost, as the option gave it: the write-adr flow changes before the measurement says that is
+   where the time goes, and if the cost is in hook starts or the model, it buys little. The
+   re-measure's ADR rows, which now count failed and retried edits and overwrites, stay, so the
+   change can still be judged afterwards.
+
+Questions 1 and 4 change standing records, so each is also written into that record, as an
+addendum or an amendment. Questions 2, 3 and 5 are design choices inside this spec, recorded here.
 
 ## Docs updated in this change
 
@@ -563,8 +629,9 @@ which reopens its option B for Stage 0's survey only.
 [`session-review-guarantee.md`](session-review-guarantee.md) gains an amendment recording question
 4's ruling, one report plus a checked run log. Each phase updates the docs its code changes: the
 script docstrings, the README's script table, `phase-minus-one.md`, layers 4 and 6 of
-`session-review-guarantee.md` in Phase 1, the spec skills and templates, and the *Enforced where*
-of `run-once-per-phase.md`'s addendum in Phase 3.
+`session-review-guarantee.md` in Phase 1, the spec skills and templates, the *Enforced where*
+of `run-once-per-phase.md`'s addendum in Phase 3, and the `write-adr` skill and `new-adr.py`'s
+docstring in Phase 4.
 
 ## Self-check
 
