@@ -282,6 +282,14 @@ class Phase1Resolver(LocalDocsRepo):
         self.assertEqual(self.status(), before)
         self.assertFalse((self.tmp / "out").exists() or (self.tmp / "abs").exists())
 
+    def test_windows_drives_and_shares_are_refused_on_every_os(self):
+        for value in ("C:/abs", "c:docs", "D:\\notes", "\\\\host\\share\\x", "//host/share"):
+            with self.subTest(value=value):
+                self.assertTrue(common.local_dir_refusal(value), value)
+        for value in (".copilot/zethus", "docs/local", "notes/../kept"):
+            with self.subTest(value=value):
+                self.assertEqual(common.local_dir_refusal(value), "", value)
+
     def test_the_choice_is_logged(self):
         self.config(".copilot/zethus")
         lines: list[str] = []

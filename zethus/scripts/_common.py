@@ -36,7 +36,7 @@ import posixpath
 import re
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 KIT_DIR = Path(__file__).resolve().parent.parent   # .../zethus, .github/zethus or ~/.copilot/zethus
 TEMPLATES_DIR = KIT_DIR / "templates"
@@ -268,11 +268,14 @@ def main_checkout(repo: Path) -> Path | None:
 
 def local_dir_refusal(value: str) -> str:
     """Why ``value`` can't be ``docs.localDir``, or ``""`` when it can: it must name a folder
-    inside the repo, so an absolute path, a drive, or a ``..`` that climbs out is refused."""
+    inside the repo, so an absolute path, a drive, or a ``..`` that climbs out is refused. A
+    Windows drive or share (``C:/x``, ``\\\\host\\share``) is refused on every OS, since one config
+    can be read on both."""
     if not value:
         return ""
     posix = value.replace("\\", "/")
-    if PurePosixPath(posix).is_absolute() or Path(value).is_absolute() or Path(value).drive:
+    if PurePosixPath(posix).is_absolute() or PureWindowsPath(value).drive \
+            or PureWindowsPath(value).is_absolute() or Path(value).is_absolute():
         return "an absolute path; docs.localDir is a folder inside the repo"
     depth = 0
     for part in PurePosixPath(posix).parts:
