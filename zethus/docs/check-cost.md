@@ -1,6 +1,6 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** DRAFT (not signed off; 1 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** DRAFT (not signed off; 2 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
@@ -133,8 +133,9 @@ both ways.
 ### 1. A result cache for `baseline-gates.py survey`
 
 **What a hit is.** A survey is reused only when every part of its key matches a stored result, and
-that result is younger than the cache age ([question 2](#questions-for-ceryce)). The key is the
-SHA-256 of these parts, each one logged:
+that result is younger than the cache age: **24 hours by default, set by
+`baselineGates.cacheHours`** ([question 2](#decisions)). The key is the SHA-256 of these parts, each
+one logged:
 
 | Part | Why it is in the key |
 |---|---|
@@ -147,7 +148,7 @@ SHA-256 of these parts, each one logged:
 
 **Not in the key, by design:** ignored files and state outside the repo (installed packages, a
 local Maven repo, SNAPSHOT dependencies). That is F21's impurity. No key can see it cheaply. It is
-bounded instead: by the cache age, by a per-gate `"cache": false` in `gates.steps` for a gate known
+bounded instead: by the 24-hour cache age, by a per-gate `"cache": false` in `gates.steps` for a gate known
 to pull moving dependencies (such a gate always runs, and the rest may still hit), and by Stage 6,
 which never uses the cache.
 
@@ -184,6 +185,7 @@ and the log carry `cached: true`, the key and the source run. `write-spec-full`,
 
 **How to force a fresh run.** `survey --fresh` skips the lookup and replaces the entry.
 `ZETHUS_BASELINE_CACHE=off`, or `baselineGates.cache: false` in config, turns the cache off.
+`baselineGates.cacheHours` sets the age, 24 by default.
 `survey --cache-clear` deletes every entry for the clone. A miss logs which part of the key
 differed from the newest entry for the same commit, so "why did it re-run?" has an answer.
 
@@ -380,7 +382,7 @@ None needed.
 | 3 | Same key: the second survey is a hit, runs no gate (a gate that writes a sentinel file proves it) and prints `CACHED` | unit | A hit is a hit, and is labelled |
 | 3 | Changing the commit, an untracked file, a gate's argv, the config bytes or a tool's mtime each makes a miss, and the log names the part that differed | unit | The key catches what the measurement said a commit-only key would miss |
 | 3 | `--fresh`, `ZETHUS_BASELINE_CACHE=off`, `baselineGates.cache: false` and a gate with `"cache": false` each run the gate | unit | The cache can always be bypassed |
-| 3 | An exit-3 survey is never reused; an entry past the cache age is a miss and is deleted | unit | F4 and F21's bounds |
+| 3 | An exit-3 survey is never reused; an entry past the cache age (24 hours by default, or `baselineGates.cacheHours`) is a miss and is deleted | unit | F4 and F21's bounds |
 | 3 | Two worktrees of one clone at one commit: the second hits | integration | The commonest repeat (F2) is covered |
 | 3 | `run-local-gates` never reads the cache | unit | Stage 6 stays a real run |
 
@@ -478,6 +480,9 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
      Phase 0 probe), and misses repeats across sessions, such as two worktrees started a day apart.
    - **C — no age limit; the key alone decides.** Cost: the most hits, but a result can be reused
      days after a dependency moved.
+
+   **RULED (2026-12-30 12:09 CT, Telegram picker): "24 h default, configurable", option A.**
+   Recorded under [Decisions](#decisions). · Decided by: Ceryce
 3. **Where should stage boundaries for Table B come from?**
    - **A — inferred by `session-review` from the Zethus scripts the agent runs (Recommended).**
      Cost: approximate. Research and Implement are the time between markers. No new agent step,
@@ -520,6 +525,13 @@ that option. A ruling that reopens or amends a standing record is also written i
    reused, not re-proved. It reopens the 2026-10-19 decision against caching gate results (F21)
    for this one use, recorded as an
    [addendum to `run-once-per-phase.md`](run-once-per-phase.md#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result).
+2. **24 h default, configurable** (12:09 CT, option A). A cached survey is reused for up to 24
+   hours, set by `baselineGates.cacheHours`, and a gate with `"cache": false` in `gates.steps`
+   always runs. Because the state git can't see (installed packages, a local Maven repo, SNAPSHOT
+   dependencies) needs a bound that doesn't depend on the session id reaching scripts, and a
+   session-only limit would miss repeats across sessions. The cost: within a day an upstream
+   SNAPSHOT change can go unseen at Stage 0. The fresh Stage 6 run still catches it before any
+   push.
 
 ## Docs updated in this change
 
