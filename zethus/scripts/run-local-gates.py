@@ -69,7 +69,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config,  # noqa: E402
-                     logged, rel, run_log_path, shown_argv)
+                     logged, rel, run_log_path, scrubbed, shown_argv)
 from _gate_rulings import active_rulings  # noqa: E402
 
 TAIL_LINES = 40
@@ -506,7 +506,7 @@ def _main(args, log: RunLog) -> int:
         print(text)
         return code
     except UsageError as exc:
-        log(f"  usage error: {exc}")
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"run-local-gates: {exc}", file=sys.stderr)
         return 2
 

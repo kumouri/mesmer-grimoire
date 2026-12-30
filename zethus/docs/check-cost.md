@@ -460,7 +460,7 @@ arguments. *As built* records which of the two it is.
 
 **Phase 0** (measurement only; no verdict, exit code or decision changed):
 
-- **Tests stop writing the real logs.** `tests/__init__.py` points all 13 `ZETHUS_*_LOG`
+- **Tests stop writing the real logs.** `tests/__init__.py` points all 14 `ZETHUS_*_LOG`
   variables at one temporary folder before any module loads. A test checks that list against
   every such variable in the kit's source, and a guard test runs `new-adr` as a subprocess and
   checks that its id reaches neither the real `identity.log` nor the real `new-adr.log` (F12).
@@ -483,7 +483,9 @@ arguments. *As built* records which of the two it is.
   the counting rules in [How to re-measure](#how-to-re-measure), step 1, and splits `new-adr` runs
   into `--deciders` given and resolved. Its test builds a fixture in the format the logs had at
   `641baec`, with Table A's counts, and checks every row against the table in this spec.
-  `--overhead` is the benchmark.
+  `--overhead` is the benchmark. It keeps its own `check-cost.log`, which it does not read.
+- **Usage errors in the new logs** go through `_common.scrubbed`, which shows the repo root as
+  `<repo>` and the home folder as `~`. A path the person passed can't put a login name in a log.
 
 **Departures from the design, each small.** The gate signature is on its own `gates: signature`
 line in the same run, not on the start line, because the gates are resolved after the log opens.

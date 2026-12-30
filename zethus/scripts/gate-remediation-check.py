@@ -44,7 +44,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gate_rulings as gr  # noqa: E402
 from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, load_config,  # noqa: E402
-                     logged, rel, run_log_path)
+                     logged, rel, run_log_path, scrubbed)
 
 LOG_ENV = "ZETHUS_GATE_REMEDIATION_LOG"
 LOG_NAME = "gate-remediation-check.log"
@@ -170,7 +170,7 @@ def _main(args, log: RunLog) -> int:
         log(f"  verdict: {bad} of {len(files)} spec(s) with problems")
         return 1 if bad else 0
     except UsageError as exc:
-        log(f"  usage error: {exc}")
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"gate-remediation-check: {exc}", file=sys.stderr)
         return 2
 

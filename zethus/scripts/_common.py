@@ -284,9 +284,24 @@ def logged(script: str, log: RunLog, where: Path | None, body, **fields) -> int:
     return code
 
 
+def scrubbed(text: str, repo: Path | None = None) -> str:
+    """``text`` for a log, with the repo root shown as ``<repo>`` and the home folder as ``~``, so a
+    message that names a path the person passed (a usage error) never puts a login name in a log.
+    """
+    roots = []
+    if repo is not None:
+        roots.append((os.path.abspath(str(repo)), "<repo>"))
+    roots.append((os.path.abspath(str(Path.home())), "~"))
+    for root, label in roots:
+        for form in {root, root.replace("\\", "/")}:
+            if len(form) > 3:
+                text = re.sub(re.escape(form), label, text, flags=re.I if os.name == "nt" else 0)
+    return text
+
+
 def shown_argv(argv: list[str], repo: Path) -> str:
     """A command for a log: an absolute path inside ``repo`` becomes repo-relative, and one outside
-    it becomes ``…/<name>``, so a log never holds a host path (``log-from-the-start.md``)."""
+    it becomes ``…/<name>``, so a log never holds a host path (``docs/check-cost.md``, Test plan)."""
     shown = []
     for arg in argv:
         if os.path.isabs(arg):

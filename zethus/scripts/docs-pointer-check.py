@@ -60,7 +60,7 @@ from urllib.parse import unquote
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     DocsRoot, RunLog, UsageError, cfg, docs_root, find_repo_root, git, ignored_paths, load_config,
-    logged, rel, run_log_path,
+    logged, rel, run_log_path, scrubbed,
 )
 
 LOG_ENV = "ZETHUS_DOCS_POINTER_LOG"
@@ -425,7 +425,7 @@ def _main(args, log: RunLog) -> int:
         log(f"  verdict: {len(findings)} broken pointer(s), {len(leaks)} local leak(s)")
         return 1 if findings or leaks else 0
     except UsageError as exc:
-        log(f"  usage error: {exc}")
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"docs-pointer-check: {exc}", file=sys.stderr)
         return 2
 

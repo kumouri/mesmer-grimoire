@@ -44,6 +44,11 @@ prints counts only; no line's text leaves the logs.
 the median wall time per run and the median added by logging, against the 2 ms budget. Timing is
 noisy, so this is a report, never a gate.
 
+**Its own run log** is ``~/.copilot/zethus/logs/check-cost.log`` unless ``--log`` or
+``$ZETHUS_CHECK_COST_LOG`` names another (``off`` turns it off): the common start line with the
+mode and window, the run count per check, and ``exit <code> in <seconds>s``. It is not one of the
+logs it reads.
+
 Stdlib only. Exit codes: 0 report printed · 2 usage error.
 """
 from __future__ import annotations
@@ -62,8 +67,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import RunLog, UsageError, check_date, run_identifiers, user_home  # noqa: E402
+from _common import (RunLog, UsageError, check_date, logged, run_identifiers,  # noqa: E402
+                     run_log_path, scrubbed, user_home)
 
+LOG_ENV = "ZETHUS_CHECK_COST_LOG"
+LOG_NAME = "check-cost.log"
 KIT = Path(__file__).resolve().parent.parent
 HOOKS = KIT / "com.github.copilot" / "hooks"
 BUDGET_MS = 2.0
@@ -466,18 +474,31 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print the rows as JSON")
     p.add_argument("--overhead", action="store_true", help="run the logging-overhead benchmark")
     p.add_argument("--runs", type=int, default=50, help="with --overhead: runs per arm (default 50)")
+    p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
+                                 f"~/.copilot/zethus/logs/{LOG_NAME})")
     args = p.parse_args(argv)
+    log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+    return logged("check-cost", log, None, lambda: _main(args, log),
+                  mode="overhead" if args.overhead else "table", since=args.since or "-",
+                  logs="given" if args.logs else "(home)")
+
+
+def _main(args, log: RunLog) -> int:
     try:
         if args.overhead:
             if args.runs < 1:
                 raise UsageError("--runs must be at least 1")
-            print(overhead(args.runs))
+            text = overhead(args.runs)
+            log(f"  overhead: {args.runs} run(s) per arm, "
+                f"{sum(1 for ln in text.splitlines() if ln.endswith('| no |'))} over budget")
+            print(text)
             return 0
         since = check_date(args.since) if args.since else None
         logs = Path(args.logs).expanduser() if args.logs else user_home() / "logs"
         if not logs.is_dir():
             raise UsageError(f"no log folder at {args.logs or '~/.copilot/zethus/logs'}")
         rows, extra = measure(logs, since)
+        log("  rows: " + ", ".join(f"{r.check}={r.runs if r.observable else 'none'}" for r in rows))
         if args.json:
             print(json.dumps({"rows": [dict(vars(r), total_min=r.total_min) for r in rows],
                               "split": extra}, indent=2))
@@ -485,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
             print(render(rows, extra, since))
         return 0
     except UsageError as exc:
+        log(f"  usage error: {scrubbed(str(exc))}")
         print(f"check-cost: {exc}", file=sys.stderr)
         return 2
 

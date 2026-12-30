@@ -17,6 +17,7 @@ LOG_VARS = {
     "ZETHUS_APPROVAL_GUARD_LOG": "approval-guard.log",
     "ZETHUS_BASELINE_LOG": "baseline-gates.log",
     "ZETHUS_BASE_LOG": "base-freshness.log",
+    "ZETHUS_CHECK_COST_LOG": "check-cost.log",
     "ZETHUS_DOCS_LOCATION_LOG": "docs-location.log",
     "ZETHUS_DOCS_POINTER_LOG": "docs-pointer-check.log",
     "ZETHUS_GATE_REMEDIATION_LOG": "gate-remediation-check.log",

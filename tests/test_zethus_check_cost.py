@@ -36,7 +36,7 @@ STAMP_MS = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}"
 RUN_ID_MS = r"\d{8}T\d{6}\.\d{3}-\d+"
 SESSION = "sess-abc123def456-tail"
 SENTINEL_NAME = "Quillon Sentinel-Person"
-SENTINEL_EMAIL = "quillon.sentinel@example.invalid"
+SENTINEL_EMAIL = "quillon.sentinel@example.com"
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 
@@ -103,12 +103,14 @@ RUNS = [
     ("docs-location.py", "docs-location", []),
     ("identity.py", "identity.py", []),
     ("set-branch-base.py", "set-branch-base", ["--branch", "a/*", "--base", "develop", "--dry-run"]),
+    ("check-cost.py", "check-cost", []),
 ]
 LOG_OF = {"base-freshness": "base-freshness.log", "baseline-gates": "baseline-gates.log",
           "run-local-gates": "run-local-gates.log", "docs-pointer-check": "docs-pointer-check.log",
           "gate-remediation-check": "gate-remediation-check.log", "overseer-gate": "overseer-gate.log",
           "new-adr": "new-adr.log", "new-spec": "new-spec.log", "docs-location": "docs-location.log",
-          "identity.py": "identity.log", "set-branch-base": "set-branch-base.log"}
+          "identity.py": "identity.log", "set-branch-base": "set-branch-base.log",
+          "check-cost": "check-cost.log"}
 
 
 class ScriptLogShape(unittest.TestCase):
@@ -119,6 +121,10 @@ class ScriptLogShape(unittest.TestCase):
         cls._td = tempfile.TemporaryDirectory()
         cls.box = Sandbox(Path(cls._td.name))
         cls.results = {label: cls.box.script(name, *args) for name, label, args in RUNS}
+        # A usage error naming a path in the home folder: the message reaches the log scrubbed.
+        cls.refused = cls.box.script("gate-remediation-check.py", "--log",
+                                     str(cls.box.logs / "refused.log"),
+                                     str(cls.box.home / "private" / "nope.md"))
 
     @classmethod
     def tearDownClass(cls):
@@ -188,6 +194,14 @@ class ScriptLogShape(unittest.TestCase):
                     self.assertNotIn(root, text)
                 self.assertNotIn(SENTINEL_NAME, text)
                 self.assertEqual(EMAIL_RE.findall(text), [])
+
+    def test_a_usage_error_naming_a_home_path_is_scrubbed_in_the_log(self):
+        self.assertEqual(self.refused.returncode, 2, self.refused.stderr)
+        text = (self.box.logs / "refused.log").read_text(encoding="utf-8")
+        self.assertIn("usage error: no such file: ~", text)
+        self.assertIn("nope.md", text)
+        self.assertNotIn(str(self.box.home), text)
+        self.assertNotIn(self.box.home.as_posix(), text)
 
     def test_check_cost_reads_the_new_format_exactly(self):
         cc = load_check_cost()
