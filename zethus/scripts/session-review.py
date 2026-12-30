@@ -7,7 +7,8 @@ words, so it can be shown to someone who must learn nothing about the work.
     python session-review.py list                               # on-screen only, newest first
     python session-review.py scan --select a1b2c3d4,e5f6a7b8    # by the handles the list printed
     python session-review.py scan --select 1,3,5-7 --listing 7f3a9c01
-    python session-review.py scan --select all --no-date
+    python session-review.py scan --select all --no-date --max-sessions 400
+    python session-review.py census                             # counts and host versions only
 
 **The guarantee.** Nothing from a transcript reaches the report: no ask text, command text, error
 message, file name, path, repo, branch, session id, title, tool name, username, host or URL.
@@ -18,40 +19,57 @@ message, file name, path, repo, branch, session id, title, tool name, username, 
    "Session N" labels. It takes no string from a session.
 3. ``check_report`` then matches every line against the regexes those same constants build. One
    line that doesn't match refuses the write, and the error names no text.
-4. Every error this script prints during a scan is a fixed sentence. An exception's message can hold
-   transcript text, so it is never printed, and neither is a traceback.
+4. Every refusal is a fixed sentence with a code (``REFUSALS``, R1 to R8) and the flag that lifts it,
+   printed to stdout and to stderr. An exception's message can hold transcript text, so it is never
+   printed, and neither is a traceback: an internal error (R7) names only the exception's built-in
+   type and the line of this script it was raised from (``_where``).
+5. The run log (``ReviewLog``, ``~/.copilot/zethus/logs/session-review.log``, or
+   ``$ZETHUS_SESSION_REVIEW_LOG``, ``off`` for none) is built from ``LOG_TEMPLATES`` the same way, and
+   every line is matched against them before it is written: the mode, counts, limits, refusal code,
+   exit code and duration. No title, handle, path or session text.
 
 Tool names can name an internal system, so a tool is only ever a category (``CATEGORY``), by exact
 lookup; anything unknown is "other". ``list`` prints local titles, because the user needs them to
-recognise a session. They go to the screen and nowhere else. See docs/session-review-guarantee.md
-for what this can't catch, and for how each store's format was checked.
+recognise a session. They go to the screen and nowhere else. ``census`` prints counts per store,
+file layout and host version (a version is printed only if it is digits and dots), checked like the
+report, so it can be run where the sessions are and its output carried back. See
+docs/session-review-guarantee.md for what this can't catch, and for how each store's format was
+checked.
 
-**Read-only.** Sessions are opened for reading. No network, nothing spawned, one report file and no
-other (hence no bytecode cache for the shared helpers). A session that can't be parsed appears as
-"could not read", never as a clean session with no failures.
+**The report** opens with its unread share, a line when the unread sessions lean to the newest or
+the oldest, and a line when the line limit shortened it. The limit cuts detail rows (session lists,
+breakdowns, the per-session table), never a definition: every fired pattern's definition is in an
+appendix at the end, which the limit doesn't count.
+
+**Read-only.** Sessions are opened for reading. No network, nothing spawned, and nothing written but
+the report and the checked run log (hence no bytecode cache for the shared helpers). A session that
+can't be parsed appears as "could not read", never as a clean session with no failures.
 
 **Limits** are defaults, set by flag or ``sessionReview.*`` in the Zethus config: ``listLimit``,
-``maxSessions``, ``maxReportLines``, ``maxTableRows``, ``stallMinutes``.
+``maxSessions``, ``maxReportLines`` (the appendix not counted), ``maxTableRows``, ``stallMinutes``.
 
-Exit codes: 0 listed or written · 1 refused (a path inside a git tree, a stale listing, the check
-failed, a report too long for its limit) · 2 usage error.
+Exit codes: 0 listed, counted or written · 1 refused (R1 to R8) · 2 usage error.
 """
 from __future__ import annotations
 
 import argparse
+import builtins
 import datetime as dt
 import hashlib
 import json
 import os
 import re
 import sys
+import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.dont_write_bytecode = True      # importing _common must not write a .pyc beside the kit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import UsageError, cfg, find_repo_root, load_config  # noqa: E402
+from _common import RunLog, UsageError, cfg, find_repo_root, load_config, run_log_path  # noqa: E402
+
+LOG_ENV = "ZETHUS_SESSION_REVIEW_LOG"
 
 DEFAULTS = {"listLimit": 30, "maxSessions": 30, "maxReportLines": 90, "maxTableRows": 12,
             "stallMinutes": 10}
@@ -643,6 +661,63 @@ class Candidate:
     def mtime(self) -> float:
         return max(p.stat().st_mtime for p in self.paths)
 
+    @property
+    def layout(self) -> str:
+        """Which of the store's file shapes this is, from its path alone (one of ``LAYOUTS``)."""
+        first = self.paths[0]
+        if self.store.name == "copilot-cli":
+            if first.parent.name == "history-session-state":
+                return "history json"
+            return "session-state events" if first.name == "events.jsonl" else "session-state jsonl"
+        if self.store.name == "vscode":
+            return "chat jsonl" if first.suffix == ".jsonl" else "chat json"
+        return {"jetbrains": "partitions", "claude-code": "projects jsonl", "codex": "rollout jsonl"}.get(
+            self.store.name, "other")
+
+
+LAYOUTS = ("history json", "session-state events", "session-state jsonl", "chat json", "chat jsonl",
+           "partitions", "projects jsonl", "rollout jsonl", "other")
+VERSION_KEYS = ("copilotVersion", "cliVersion", "cli_version", "producerVersion", "version")
+VERSION_RE = re.compile(r"\d{1,4}(?:\.\d{1,6}){0,3}(?:-\d{1,6})?")
+NO_VERSION = "not recorded"
+
+
+def _version_in(node: object) -> str | None:
+    """A host version under one of ``VERSION_KEYS``, at the top or one level down. Digits only."""
+    if not isinstance(node, dict):
+        return None
+    for holder in (node, *(node.get(k) for k in ("data", "payload", "v"))):
+        if not isinstance(holder, dict):
+            continue
+        for key in VERSION_KEYS:
+            value = holder.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                value = str(value)
+            if isinstance(value, str) and VERSION_RE.fullmatch(value):
+                return value
+    return None
+
+
+def host_version(candidate: "Candidate", max_rows: int = 400) -> str:
+    """The host version a session file records, or ``NO_VERSION``. Nothing else is kept from it."""
+    path = candidate.paths[0]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            if path.suffix == ".json":
+                return _version_in(json.load(fh)) or NO_VERSION
+            for n, line in enumerate(fh):
+                if n >= max_rows:
+                    break
+                try:
+                    found = _version_in(json.loads(line))
+                except ValueError:
+                    continue
+                if found:
+                    return found
+    except (OSError, ValueError, RecursionError):
+        pass
+    return NO_VERSION
+
 
 def _copilot_roots() -> list[Path]:
     homes = [Path.home() / ".copilot"]
@@ -1136,6 +1211,13 @@ def analyse(sessions: list[Session]) -> tuple[dict[str, dict[int, int]], Counter
 
 WIDTH = 100
 TEMPLATES = {
+    "share": "{n} sessions: read {n}, partly read {n}, could not read {n}, no exchanges {n}. "
+             "Not fully read: {pct}.",
+    "skew_new": "The sessions not fully read are mostly the newest, so these counts lean toward older work.",
+    "skew_old": "The sessions not fully read are mostly the oldest, so these counts lean toward newer work.",
+    "cut_findings": "Shortened to fit {n} lines: {n} findings lost their session lists or breakdowns.",
+    "cut_head": "Shortened to fit {n} lines: the session table and session lists became counts.",
+    "cut_flag": "Every definition is kept at the end. --max-lines {n} shows the whole report.",
     "title": "# Agent session review",
     "intro1": "Fixed wording, counts, dates and session labels only. Nothing here came from a transcript.",
     "intro2": "Every pattern below is a heuristic, and a count of zero is not proof of anything.",
@@ -1155,6 +1237,10 @@ TEMPLATES = {
     "partly": "Only partly read, so its counts are too low: {sessions}",
     "empty": "No exchanges found, so nothing was checked: {sessions}",
     "unverified": "Read with a format that was not checked on a real session: {sessions}",
+    "unread_n": "Could not read, so their failures are unknown, not zero: {n} sessions.",
+    "partly_n": "Only partly read, so their counts are too low: {n} sessions.",
+    "empty_n": "No exchanges found, so nothing was checked: {n} sessions.",
+    "unverified_n": "Read with a format that was not checked on a real session: {n} sessions.",
     "h_pairing": "## What was asked and what happened",
     "pair_head": "| Asked for | Exchanges | Talk only | Read only | Edited | Ran commands | Verified |",
     "pair_rule": "|---|---|---|---|---|---|---|",
@@ -1170,9 +1256,43 @@ TEMPLATES = {
     "after": "After: shell {n}, file read {n}, file edit {n}, search {n}, web {n}, other {n}, talk only {n}.",
     "soon": "How soon: under 1 minute {n}, 1 to 10 minutes {n}, over 10 minutes {n}, not known {n}.",
     "compact": "{name}: count {n}. Sessions: {sessions}",
-    "shortened": "Shortened to fit: {n} patterns lost their definitions. Raise the line limit to see them.",
+    "count_only": "{name}: count {n}.",
     "not_seen": "Not seen: {names}",
+    "h_defs": "## What each fired pattern means",
 }
+# The run log's lines, checked like the report's (``ReviewLog``). One line per step.
+LOG_TEMPLATES = {
+    "start": "session-review: start mode={mode}",
+    "limits": "session-review: limits listLimit={n} maxSessions={n} maxReportLines={n} maxTableRows={n} "
+              "stallMinutes={n}",
+    "found": "session-review: found {n} sessions",
+    "selected": "session-review: selected {n} sessions",
+    "read": "session-review: read {n}, partly read {n}, could not read {n}, no exchanges {n}",
+    "report": "session-review: report {n} lines and {n} lines of definitions, shortened {flag}",
+    "written": "session-review: report written",
+    "census": "session-review: census of {n} sessions in {n} rows",
+    "refused": "session-review: refused {code}",
+    "usage": "session-review: usage error",
+    "internal": "session-review: internal error {exc} at line {n}",
+    "unlogged": "session-review: a log line failed its check and was not written",
+    "exit": "session-review: exit {n} in {secs}s",
+}
+# ``census``: counts per store, layout and host version. Checked like the report before it prints.
+CENSUS_TEMPLATES = {
+    "c_title": "Session census: counts, file layouts and host versions only. No session text.",
+    "c_order": "List numbers count from the most recently written, as in the list and a scan of all.",
+    "c_head": "| Store | Layout | Host version | Sessions | List numbers | Read | Partly read "
+              "| Could not read | No exchanges |",
+    "c_rule": "|---|---|---|---|---|---|---|---|---|",
+    "c_row": "| {store} | {layout} | {version} | {n} | {n} to {n} | {n} | {n} | {n} | {n} |",
+    "c_none": "No local sessions found.",
+}
+REFUSALS = {"R1": "too many sessions", "R2": "report too long", "R3": "path inside git",
+            "R4": "file exists", "R5": "stale listing", "R6": "vocabulary check", "R7": "internal error",
+            "R8": "no such folder"}
+# Built-in exception names: the only thing an internal error may say about what was raised.
+BUILTIN_ERRORS = sorted(n for n, v in vars(builtins).items()
+                        if isinstance(v, type) and issubclass(v, BaseException))
 _PH = {
     "n": r"\d{1,9}",
     "dur": r"(?:\d+d )?(?:\d+h )?\d+m",
@@ -1182,6 +1302,15 @@ _PH = {
     "ask": "|".join(re.escape(a) for a in ASK_KINDS),
     "name": "|".join(re.escape(p.name) for p in PATTERNS),
     "kind": "mistake|process",
+    "pct": r"\d{1,3}%",
+    "mode": "list|scan|census",
+    "flag": "yes|no",
+    "secs": r"\d{1,9}\.\d{3}",
+    "code": "|".join(re.escape(f"{code} {name}") for code, name in REFUSALS.items()),
+    "exc": "|".join(re.escape(n) for n in BUILTIN_ERRORS),
+    "store": "|".join(re.escape(s.name) for s in STORES),
+    "layout": "|".join(re.escape(n) for n in LAYOUTS),
+    "version": rf"{VERSION_RE.pattern}|{re.escape(NO_VERSION)}",
 }
 _NAMES = rf"(?:{_PH['name']})(?:; (?:{_PH['name']}))*[;.]"
 
@@ -1206,8 +1335,21 @@ def allowed_lines(with_dates: bool) -> re.Pattern:
     return re.compile("|".join(f"(?:{p})" for p in parts))
 
 
+def _table_vocabulary(table: dict[str, str]) -> re.Pattern:
+    return re.compile("|".join(f"(?:{_template_regex(t, True)})" for t in table.values()) + "|")
+
+
+def log_vocabulary() -> re.Pattern:
+    """Every line the run log may hold, after its time and run id: ``LOG_TEMPLATES`` and nothing else."""
+    return _table_vocabulary(LOG_TEMPLATES)
+
+
 class Refused(Exception):
-    """A deliberate refusal, with a fixed message holding nothing from a session."""
+    """A deliberate refusal: a code from ``REFUSALS`` and a fixed message holding nothing from a session."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 class GuaranteeError(Exception):
@@ -1230,9 +1372,9 @@ def _duration(seconds: int) -> str:
     return (f"{days}d " if days else "") + (f"{hours}h " if days or hours else "") + f"{minutes}m"
 
 
-def _fill(key: str, **values) -> str:
+def _fill(key: str, table: dict[str, str] | None = None, **values) -> str:
     """Fill a template's holes in order; ``n`` and ``date`` may repeat, so they take lists."""
-    template = TEMPLATES[key]
+    template = (table or TEMPLATES)[key]
     queues = {k: list(v) if isinstance(v, (list, tuple)) else [v] for k, v in values.items()}
     return re.sub(r"\{(\w+)\}", lambda m: str(queues[m.group(1)].pop(0)), template)
 
@@ -1255,16 +1397,25 @@ def _session_list(key: str, labels: list[int], **values) -> list[str]:
     return _wrap(key, [f"Session {n}" for n in sorted(labels)], ", ", ".", **values)
 
 
-def _pattern_block(p: Pattern, counts: dict[int, int], total: int, stall: int,
-                   prior: Counter, soon: Counter) -> list[str]:
-    lines = ["", _fill("p_head", name=p.name, kind=p.kind)]
-    lines += _session_list("seen", list(counts), n=total)
-    lines += [*p.what, *p.read]
-    if p.key == "stall":
-        lines.append(_fill("stall_limit", n=stall))
+def _finding_lines(p: Pattern, results: dict, level: int, prior: Counter, soon: Counter) -> list[str]:
+    """One fired pattern's finding at a cut level: 0 whole, 1 one line with its sessions, 2 its count
+    alone. Its definition is never here, so no cut can lose it: it is in the appendix."""
+    counts, total = results[p.key], _pattern_total(p.key, results)
+    if level == 2:
+        return [_fill("count_only", name=p.name, n=total)]
+    if level == 1:
+        return _session_list("compact", list(counts), name=p.name, n=total)
+    lines = ["", _fill("p_head", name=p.name, kind=p.kind), *_session_list("seen", list(counts), n=total)]
     if p.key == "correction":
         lines.append(_fill("after", n=[prior[c] for c in (*CATEGORIES, TALK)]))
         lines.append(_fill("soon", n=[soon[b] for b in ("under1", "under10", "over10", "unknown")]))
+    return lines
+
+
+def _definition_lines(p: Pattern, stall: int) -> list[str]:
+    lines = ["", _fill("p_head", name=p.name, kind=p.kind), *p.what, *p.read]
+    if p.key == "stall":
+        lines.append(_fill("stall_limit", n=stall))
     return lines
 
 
@@ -1274,19 +1425,59 @@ def _pattern_total(key: str, results: dict) -> int:
     return sum(results[key].values())
 
 
-def _head_lines(sessions: list[Session], with_dates: bool, max_rows: int) -> list[str]:
+def _pct(part: int, whole: int) -> str:
+    """A whole percentage that never rounds a share to nothing, or to everything."""
+    pct = round(100 * part / whole) if whole else 0
+    if part and pct == 0:
+        pct = 1
+    if part < whole and pct == 100:
+        pct = 99
+    return f"{pct}%"
+
+
+def skew(sessions: list[Session]) -> str | None:
+    """``skew_new`` or ``skew_old``: more than half the sessions not fully read sit in the newer or
+    the older half of the selection. Labels follow the list, so Session 1 was written most recently."""
+    order = sorted(s.label for s in sessions)
+    half = len(order) // 2
+    if not half:
+        return None
+    newer, older = set(order[:half]), set(order[-half:])
+    short = [s.label for s in sessions if s.reading in (READ_NONE, READ_PARTLY)]
+    new, old = sum(n in newer for n in short), sum(n in older for n in short)
+    if new * 2 > len(short) and new > old:
+        return "skew_new"
+    if old * 2 > len(short) and old > new:
+        return "skew_old"
+    return None
+
+
+def _top_lines(sessions: list[Session]) -> list[str]:
+    """The report's first lines: how much of the selection could be read, and which way it leans."""
+    tally = Counter(s.reading for s in sessions)
+    read = tally[READ_OK] + tally[READ_UNVERIFIED]
+    lines = [_fill("share", n=[len(sessions), read, tally[READ_PARTLY], tally[READ_NONE], tally[READ_EMPTY]],
+                   pct=_pct(tally[READ_NONE] + tally[READ_PARTLY], len(sessions)))]
+    leaning = skew(sessions)
+    if leaning:
+        lines.append(TEMPLATES[leaning])
+    return lines
+
+
+def _head_lines(sessions: list[Session], with_dates: bool, max_rows: int, counts_only: bool = False) -> list[str]:
     tally = Counter(s.reading for s in sessions)
     read = tally[READ_OK] + tally[READ_UNVERIFIED]
     seconds = sum(s.seconds for s in sessions)
     lines = [TEMPLATES["title"], "", TEMPLATES["intro1"], TEMPLATES["intro2"], "",
              _fill("tally", n=[len(sessions), read, tally[READ_PARTLY], tally[READ_NONE], tally[READ_EMPTY]]),
              _fill("totals", n=sum(len(s.exchanges) for s in sessions), dur=_duration(seconds))]
+    table = len(sessions) <= max_rows and not counts_only
     dated = [s.date for s in sessions if s.date]
     if not with_dates:
         lines.append(TEMPLATES["dates_off"])
-    elif dated and len(sessions) > max_rows:
+    elif dated and not table:
         lines.append(_fill("dates", date=[min(dated).isoformat(), max(dated).isoformat()]))
-    if len(sessions) <= max_rows:
+    if table:
         lines += ["", TEMPLATES["h_sessions"], ""]
         lines += [TEMPLATES["row_head_d" if with_dates else "row_head"], TEMPLATES["row_rule_d" if with_dates else "row_rule"]]
         for s in sessions:
@@ -1304,7 +1495,7 @@ def _head_lines(sessions: list[Session], with_dates: bool, max_rows: int) -> lis
     if flagged:
         lines.append("")
         for key, labels in flagged:
-            lines += _session_list(key, labels)
+            lines += [_fill(f"{key}_n", n=len(labels))] if counts_only else _session_list(key, labels)
     return lines
 
 
@@ -1326,37 +1517,66 @@ def _pairing_lines(sessions: list[Session]) -> list[str]:
 
 
 def render(sessions: list[Session], stall_minutes: int, with_dates: bool, max_lines: int, max_rows: int) -> str:
-    """The report, from fixed lines, integers, dates and session labels. Takes no transcript text."""
+    """The report, from fixed lines, integers, dates and session labels. Takes no transcript text.
+
+    ``max_lines`` bounds everything above the definitions appendix. To fit it, findings lose their
+    detail from the least frequent up (first to one line with their sessions, then to a count), then
+    the session table and session lists become counts. A definition is never cut. If it still doesn't
+    fit, the report comes back longer than the limit, and ``cmd_scan`` refuses it (R2).
+    """
     results, prior, soon = analyse(sessions)
-    fired = sorted((p for p in PATTERNS if results[p.key]),
-                   key=lambda p: -_pattern_total(p.key, results))
-    head = _head_lines(sessions, with_dates, max_rows)
-    if any(s.exchanges for s in sessions):
-        head += _pairing_lines(sessions)
-    head += ["", TEMPLATES["h_patterns"]]
-    if not fired:
-        readable = any(s.reading in (READ_OK, READ_UNVERIFIED, READ_PARTLY) for s in sessions)
-        head += ["", TEMPLATES["none" if readable else "none_read"]]
-    blocks = [_pattern_block(p, results[p.key], _pattern_total(p.key, results), stall_minutes, prior, soon) for p in fired]
+    fired = sorted((p for p in PATTERNS if results[p.key]), key=lambda p: -_pattern_total(p.key, results))
     missing = [p.name for p in PATTERNS if not results[p.key]]
-    tail = ["", *_wrap("not_seen", missing, "; ", ".")] if missing and fired else []
-    compacted = 0
-    compact: list[list[str]] = [[] for _ in fired]
-    for i in range(len(fired) - 1, -1, -1):
-        used = len(head) + sum(len(b) for b in blocks) + sum(len(c) for c in compact) + len(tail) + (2 if compacted else 0)
-        if used <= max_lines:
+    appendix = ["", TEMPLATES["h_defs"], *(line for p in fired for line in _definition_lines(p, stall_minutes))] \
+        if fired else []
+    readable = any(s.reading in (READ_OK, READ_UNVERIFIED, READ_PARTLY) for s in sessions)
+
+    def assemble(levels: list[int], counts_only: bool, cut: list[str]) -> list[str]:
+        body = [*_top_lines(sessions), *cut, "", *_head_lines(sessions, with_dates, max_rows, counts_only)]
+        if any(s.exchanges for s in sessions):
+            body += _pairing_lines(sessions)
+        body += ["", TEMPLATES["h_patterns"]]
+        if not fired:
+            body += ["", TEMPLATES["none" if readable else "none_read"]]
+        short: list[str] = []
+        for p, level in zip(fired, levels):
+            (short if level else body).extend(_finding_lines(p, results, level, prior, soon))
+        if short:
+            body += ["", *short]
+        if missing and fired:
+            body += ["", *_wrap("not_seen", missing, "; ", ".")]
+        return body
+
+    levels = [0] * len(fired)
+    counts_only = False
+    whole = assemble(levels, counts_only, [])
+    body = whole
+    steps = [(i, level) for level in (1, 2) for i in range(len(fired) - 1, -1, -1)] + [(None, None)]
+    for i, level in steps:
+        if len(body) <= max_lines:
             break
-        p = fired[i]
-        blocks[i] = []
-        compact[i] = _session_list("compact", list(results[p.key]), name=p.name, n=_pattern_total(p.key, results))
-        compacted += 1
-    body = list(head)
-    for block in blocks:
-        body += block
-    short_lines = [line for short in compact for line in short]
-    if short_lines:
-        body += ["", *short_lines, _fill("shortened", n=compacted)]
-    return "\n".join(body + tail) + "\n"
+        if i is None:
+            counts_only = True
+        else:
+            levels[i] = level
+        cut = []
+        if any(levels):
+            cut.append(_fill("cut_findings", n=[max_lines, sum(1 for lv in levels if lv)]))
+        if counts_only:
+            cut.append(_fill("cut_head", n=max_lines))
+        cut.append(_fill("cut_flag", n=len(whole)))
+        body = assemble(levels, counts_only, cut)
+    return "\n".join(body + appendix) + "\n"
+
+
+def report_lines(text: str) -> tuple[int, int]:
+    """``(lines the limit counts, lines of the definitions appendix)`` in a rendered report."""
+    lines = text.split("\n")[:-1]
+    if TEMPLATES["h_defs"] not in lines:
+        return len(lines), 0
+    at = lines.index(TEMPLATES["h_defs"])
+    at -= 1 if at and lines[at - 1] == "" else 0
+    return at, len(lines) - at
 
 
 # ------------------------------------------------------------------------------- output
@@ -1380,6 +1600,51 @@ def write_report(path: Path, text: str, overwrite: bool, default: bool) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w" if overwrite else "x", encoding="ascii", newline="\n") as fh:
         fh.write(text)
+
+
+# ------------------------------------------------------------------------------- the run log
+
+class ReviewLog:
+    """``session-review.log``, one line per step, each matched against ``LOG_TEMPLATES`` before it is
+    written. A line that fails is replaced by the fixed ``unlogged`` line, so a bug shows without its
+    text. The time and run id in front of each line come from ``RunLog``, from the clock and the pid.
+    Never raises: a log that can't be written must not cost a run."""
+
+    def __init__(self) -> None:
+        self.run = RunLog(run_log_path(None, LOG_ENV, "session-review.log"))
+        self.allowed = log_vocabulary()
+
+    def __call__(self, key: str, **values) -> None:
+        if not self.run.enabled:
+            return
+        line = _fill(key, LOG_TEMPLATES, **values)
+        if not (line.isascii() and self.allowed.fullmatch(line)):
+            line = LOG_TEMPLATES["unlogged"]
+        self.run(line)
+
+    def finish(self, code: int) -> None:
+        """``session-review: exit <code> in <seconds>s``, the shape every Zethus run log ends with."""
+        self("exit", n=code, secs=f"{self.run.elapsed():.3f}")
+        self.run.close()
+
+
+def _say(message: str) -> None:
+    """A refusal or a usage error, on both streams: a caller that keeps only one still sees it."""
+    print(message)
+    print(message, file=sys.stderr)
+
+
+def _where(exc: BaseException) -> tuple[str, int]:
+    """The built-in type ``exc`` is (its own class, or the nearest built-in it derives from), and the
+    last line of this script it was raised through. Neither can hold session text; the message is
+    never read."""
+    name = next((c.__name__ for c in type(exc).__mro__ if vars(builtins).get(c.__name__) is c), "Exception")
+    here = os.path.normcase(os.path.abspath(__file__))
+    line = 0
+    for frame, lineno in traceback.walk_tb(exc.__traceback__):
+        if os.path.normcase(os.path.abspath(frame.f_code.co_filename)) == here:
+            line = lineno
+    return name, line
 
 
 # ------------------------------------------------------------------------------- cli
@@ -1417,9 +1682,11 @@ def _screen_title(text: str) -> str:
     return clean[:60] + ("..." if len(clean) > 60 else "")
 
 
-def cmd_list(args: argparse.Namespace) -> int:
+def cmd_list(args: argparse.Namespace, log: ReviewLog) -> int:
     lim = limits(args)
+    log("limits", n=[lim[k] for k in DEFAULTS])
     found = discover(args.store, parse_roots(args.root))
+    log("found", n=len(found))
     if not found:
         print("No local sessions found. A cloud-agent session has no local store to read.")
         return 0
@@ -1443,7 +1710,10 @@ def cmd_list(args: argparse.Namespace) -> int:
         print(f"{number:>3}  {date:10}  {start:5}  {_duration(session.seconds):8}  {len(session.exchanges):>5}  "
               f"{candidate.store.name:11}  {candidate.handle:8}  {_screen_title(title)}")
     if len(found) > lim["listLimit"]:
-        print(f"{len(found) - lim['listLimit']} older session(s) not shown; raise --limit to see them.")
+        print(f"{len(found) - lim['listLimit']} older session(s) not shown; raise --limit to list them.")
+    if len(found) > lim["maxSessions"]:
+        print(f"{len(found)} sessions in all, over scan's limit of {lim['maxSessions']}: to scan every one, "
+              f"pass --select all --max-sessions {len(found)} to scan.")
     return 0
 
 
@@ -1473,30 +1743,38 @@ def select(found: list[Candidate], spec: str, key: str | None) -> list[tuple[int
     if uses_numbers and key is None:
         raise UsageError("selecting by number needs --listing, with the key the list printed")
     if uses_numbers and key != listing_key(found):
-        raise Refused("The sessions changed since that list, so its numbers may not match. "
-                      "List them again, or select by handle.")
+        raise Refused("R5", "The sessions changed since that list, so its numbers may not match. "
+                            "List them again, or select by handle.")
     if not picked:
         raise UsageError("--select named no session")
     return sorted(picked.items())
 
 
-def cmd_scan(args: argparse.Namespace) -> int:
+def cmd_scan(args: argparse.Namespace, log: ReviewLog) -> int:
+    if args.scan_limit is not None:
+        value = args.scan_limit if args.scan_limit.isdigit() else "<n>"
+        raise UsageError(f"scan takes --max-sessions, not --limit, which is how many sessions list shows. "
+                         f"Pass --max-sessions {value}.")
     lim = limits(args)
+    log("limits", n=[lim[k] for k in DEFAULTS])
     found = discover(args.store, parse_roots(args.root))
+    log("found", n=len(found))
     picked = select(found, args.select, args.listing)
+    log("selected", n=len(picked))
     if len(picked) > lim["maxSessions"]:
-        raise Refused(f"{len(picked)} sessions selected, over the limit of {lim['maxSessions']}. "
-                      "Raise --max-sessions to scan them all.")
+        raise Refused("R1", f"{len(picked)} sessions selected, over the limit of {lim['maxSessions']}. "
+                            f"Pass --max-sessions {len(picked)} to scan them all, or select fewer.")
     default = args.output is None
     path = default_output() if default else Path(args.output)
     resolved = path.resolve()
     if inside_git_tree(resolved) and not args.allow_inside_git:
-        raise Refused("That report path is inside a git working tree, where it could be committed by "
-                      "accident. Pass --output with a path outside one, or --allow-inside-git.")
+        raise Refused("R3", "That report path is inside a git working tree, where it could be committed by "
+                            "accident. Pass --output with a path outside one, or --allow-inside-git.")
     if resolved.exists() and not args.overwrite:
-        raise Refused("A file is already at that path. Choose another, or pass --overwrite.")
+        raise Refused("R4", "A file is already at that path. Pass another --output, or --overwrite.")
     if not default and not resolved.parent.is_dir():
-        raise Refused("The folder for that report path does not exist.")
+        raise Refused("R8", "The folder for that report path does not exist. Pass --output with a path in "
+                            "a folder that does.")
 
     stall_seconds = lim["stallMinutes"] * 60
     sessions = []
@@ -1506,26 +1784,84 @@ def cmd_scan(args: argparse.Namespace) -> int:
         sessions.append(session)
         mapping.append(f"Session {label} = #{number} ({candidate.handle})"
                        + (f": could not read, {session.reason}" if session.reading == READ_NONE else ""))
+    tally = Counter(s.reading for s in sessions)
+    log("read", n=[tally[READ_OK] + tally[READ_UNVERIFIED], tally[READ_PARTLY], tally[READ_NONE], tally[READ_EMPTY]])
     text = render(sessions, lim["stallMinutes"], not args.no_date, lim["maxReportLines"], lim["maxTableRows"])
-    check_report(text, not args.no_date)
-    used = text.count("\n")
+    try:
+        check_report(text, not args.no_date)
+    except GuaranteeError:
+        raise Refused("R6", "The report failed its vocabulary check, so nothing was written. This is a bug "
+                            "in the script; the report is withheld, not repaired.") from None
+    used, definitions = report_lines(text)
+    log("report", n=[used, definitions], flag="yes" if "\nShortened to fit " in "\n" + text else "no")
     if used > lim["maxReportLines"]:
-        raise Refused(f"The report needs {used} lines, over the limit of {lim['maxReportLines']}. "
-                      "Raise --max-lines, or select fewer sessions.")
+        raise Refused("R2", f"The report needs {used} lines, over the limit of {lim['maxReportLines']}. "
+                            f"Pass --max-lines {used}, or select fewer sessions.")
     write_report(resolved, text, args.overwrite, default)
+    log("written")
     print("\n".join(mapping))
     print(f"Report written: {resolved}")
     print("Hand over that file as written. Don't summarise it, add to it, or rewrite it.")
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="session-review", description="List local agent sessions, "
-                                     "then scan selected ones into a generic failure-pattern report.")
+def census_lines(found: list[Candidate], stall_seconds: float) -> list[str]:
+    """Counts per store, file layout and host version, with the span of list numbers each covers.
+    Holds no title, handle, path or text: only what ``CENSUS_TEMPLATES`` allows."""
+    if not found:
+        return [CENSUS_TEMPLATES["c_none"]]
+    rows: dict[tuple[str, str, str], tuple[list[int], Counter]] = {}
+    for number, candidate in enumerate(found, 1):
+        session, _ = read_session(candidate, number, stall_seconds)
+        numbers, tally = rows.setdefault((candidate.store.name, candidate.layout, host_version(candidate)),
+                                         ([], Counter()))
+        numbers.append(number)
+        tally[session.reading] += 1
+    lines = [CENSUS_TEMPLATES["c_title"], CENSUS_TEMPLATES["c_order"], "",
+             CENSUS_TEMPLATES["c_head"], CENSUS_TEMPLATES["c_rule"]]
+    for (store, layout, version), (numbers, t) in sorted(rows.items(), key=lambda kv: min(kv[1][0])):
+        lines.append(_fill("c_row", CENSUS_TEMPLATES, store=store, layout=layout, version=version, n=[
+            len(numbers), min(numbers), max(numbers), t[READ_OK] + t[READ_UNVERIFIED], t[READ_PARTLY],
+            t[READ_NONE], t[READ_EMPTY]]))
+    return lines
+
+
+def cmd_census(args: argparse.Namespace, log: ReviewLog) -> int:
+    lim = limits(args)
+    found = discover(args.store, parse_roots(args.root))
+    log("found", n=len(found))
+    lines = census_lines(found, lim["stallMinutes"] * 60)
+    allowed = _table_vocabulary(CENSUS_TEMPLATES)
+    if not all(line.isascii() and allowed.fullmatch(line) for line in lines):
+        raise Refused("R6", "The census failed its vocabulary check, so nothing was printed. This is a bug "
+                            "in the script.")
+    log("census", n=[len(found), max(0, len(lines) - 5)])
+    print("\n".join(lines))
+    return 0
+
+
+class ReviewParser(argparse.ArgumentParser):
+    """argparse, with a usage error on both streams and in the run log, like every other refusal."""
+
+    review_log: ReviewLog | None = None
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        _say(f"session-review: {message}")
+        if self.review_log is not None:
+            self.review_log("usage")
+        self.exit(2)
+
+
+def build_parser(log: ReviewLog) -> ReviewParser:
+    parser = ReviewParser(prog="session-review", description="List local agent sessions, then scan "
+                          "selected ones into a generic failure-pattern report.")
+    parser.review_log = log
     sub = parser.add_subparsers(dest="command", required=True)
     store_names = [s.name for s in STORES]
-    for name in ("list", "scan"):
+    for name in ("list", "scan", "census"):
         p = sub.add_parser(name)
+        p.review_log = log
         p.add_argument("--store", action="append", choices=store_names, help="only this store (repeatable)")
         p.add_argument("--root", action="append", metavar="STORE=PATH", help="read this store from PATH")
         p.add_argument("--config", help="the Zethus config (default: the usual resolution order)")
@@ -1538,26 +1874,45 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--output", help="report path (default: a new file in ~/session-review-reports)")
     scan.add_argument("--overwrite", action="store_true", help="replace an existing file at --output")
     scan.add_argument("--allow-inside-git", action="store_true", help="allow a path inside a git working tree")
-    scan.add_argument("--max-sessions", dest="maxSessions", type=int)
-    scan.add_argument("--max-lines", dest="maxReportLines", type=int)
+    scan.add_argument("--max-sessions", dest="maxSessions", type=int, help="how many sessions one scan may read")
+    scan.add_argument("--max-lines", dest="maxReportLines", type=int,
+                      help="the report's line limit, not counting the definitions at its end")
     scan.add_argument("--max-table-rows", dest="maxTableRows", type=int)
-    args = parser.parse_args(argv)
+    scan.add_argument("--limit", dest="scan_limit", help=argparse.SUPPRESS)   # list's flag: refused by name
+    return parser
+
+
+COMMANDS = {"list": cmd_list, "scan": cmd_scan, "census": cmd_census}
+
+
+def main(argv: list[str] | None = None) -> int:
+    log = ReviewLog()
     try:
-        return cmd_list(args) if args.command == "list" else cmd_scan(args)
+        args = build_parser(log).parse_args(argv)
+    except SystemExit as exc:           # --help, or a usage error argparse found
+        log.finish(exc.code if isinstance(exc.code, int) else 2)
+        raise
+    log("start", mode=args.command)
+    try:
+        code = COMMANDS[args.command](args, log)
     except UsageError as exc:
-        print(f"session-review: {exc}", file=sys.stderr)
-        return 2
+        _say(f"session-review: {exc}")
+        log("usage")
+        code = 2
     except Refused as exc:
-        print(f"session-review: {exc}", file=sys.stderr)
-        return 1
-    except GuaranteeError:
-        print("session-review: refused. The report failed its vocabulary check, so nothing was "
-              "written. This is a bug in the script; the report is withheld, not repaired.", file=sys.stderr)
-        return 1
-    except Exception:       # a message or a traceback here could quote a session
-        print("session-review: stopped on an internal error. Nothing was written, and the details "
-              "are withheld because they could quote a session.", file=sys.stderr)
-        return 1
+        _say(f"session-review: refused ({exc.code}): {exc}")
+        log("refused", code=f"{exc.code} {REFUSALS[exc.code]}")
+        code = 1
+    except Exception as exc:            # a message or a traceback here could quote a session
+        name, line = _where(exc)
+        _say(f"session-review: refused (R7): stopped on an internal error, {name} at line {line} of "
+             "session-review.py. Nothing was written, and its message is withheld because it could quote "
+             "a session.")
+        log("internal", exc=name, n=line)
+        log("refused", code="R7 internal error")
+        code = 1
+    log.finish(code)
+    return code
 
 
 if __name__ == "__main__":

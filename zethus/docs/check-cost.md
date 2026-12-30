@@ -74,6 +74,9 @@ The run's own suggestions, which this spec takes up:
 The *could not read* sessions are overwhelmingly the **newest**, Sessions 146 to 378. A long run
 from 115 to 369 was read with a format that was not checked on a real session. So the reader is
 failing on the current transcript format, and every count below leans toward old sessions (F26).
+*Correction, Phase 1:* a scan numbers its sessions in list order, newest first, so Sessions 146 to
+378 were the **oldest** of that scan, and the counts lean toward new sessions. See
+[As built](#as-built), Phase 1.
 
 | Turns | Count | | Actions | Count |
 |---|---|---|---|---|
@@ -139,7 +142,7 @@ The headline numbers this spec must move are in [Before and after](#before-and-a
 | F23 | `base-freshness` already logs its start, config, fetch result, verdict and exit, one flushed line each | `zethus/scripts/base-freshness.py:791-857` | read |
 | F24 | The agent file has 167 characters left under its 28,000 budget (the plugin copy, 189) | `scripts/check_zethus_agent_budget.py`, run 2026-12-30 | ran it |
 | F25 | Open PRs #105 and #106 (local docs, Phases 2 and 3) change `new-adr.py`, `new-spec.py`, `baseline-gates.py` and `run-local-gates.py`. #106 adds a commit, in the local docs repo, to every `new-adr` write | `git diff origin/develop...origin/feature/zethus-local-docs-phase3 --stat` | read |
-| F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest, and read a long run of recent ones with a format not checked on a real session. The stores' formats were last checked in November 2026 | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*) | measured, 2026-12-30 |
+| F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest as first read (the oldest, by list order: [As built](#as-built), Phase 1), and read a long run of others with a format not checked on a real session. The stores' formats were last checked in November 2026 | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*) | measured, 2026-12-30 |
 | F27 | The same report, at the default line limit, dropped 13 patterns' definitions and said so only in its last line. A reader at the default limit gets counts without what they count | the second measurement ([above](#the-problem-measured)) | measured, 2026-12-30 |
 
 **What this research did not cover.** The measured install's logs: they are not in this repo, and
@@ -147,7 +150,7 @@ this spec quotes only the measurement's numbers. Whether the Copilot CLI gives a
 command its session id in the environment (Phase 0 probes it). How the measurement counted
 `approval_guard` and `new-adr` runs, as lines or as runs (F8, F10). The re-measure counts them
 both ways. Which store and host version the second measurement's unread sessions came from: the
-report doesn't say, and Phase 1 finds out (F26).
+report doesn't say. Phase 1 adds `session-review.py census` to find out (F26).
 
 ## Assumptions checked
 
@@ -568,6 +571,67 @@ rather than appended to, so it is never half-written either. The edit counts pri
 mentions the id is not counted. The target in [Before and after](#before-and-after), no edit on an
 ADR written with `--body-file`, is judged by the next re-measure, not by this PR.
 
+**Phase 1** (session-review; stacked on Phase 4's PR, because its run log is Phase 0's `RunLog` and
+its variable joins Phase 0's list of log variables in `tests/__init__.py`):
+
+- **Every refusal has a code** (`REFUSALS`): `R1` too many sessions, `R2` report too long, `R3` path
+  inside git, `R4` file exists, `R5` stale listing, `R6` vocabulary check, `R7` internal error. Each
+  prints `session-review: refused (R<n>): …` on stdout and on stderr, with the flag that lifts it,
+  such as `Pass --max-sessions 31`. Usage errors, argparse's included, go to both streams too. Exit
+  codes are unchanged.
+- **`R7`** names the exception's built-in type and the line of `session-review.py` it was raised
+  from, read from the traceback's frames (`_where`). A class that isn't built in shows as the
+  built-in it derives from, so the type is always one of a fixed list. The message is never read.
+- **Flag names.** The list's footer says to raise `--limit` to list more and, when more sessions
+  exist than a scan may read, gives the `--max-sessions` that scans them all. `scan --limit 31` is
+  still a usage error, exit 2, and its message names `--max-sessions 31`.
+- **The run log**, `~/.copilot/zethus/logs/session-review.log` (`ZETHUS_SESSION_REVIEW_LOG`, `off`
+  for none): the mode, the limits, sessions found, selected and read, the report's lines and
+  definition lines and whether it was shortened, the refusal code, and `exit <code> in <seconds>s`.
+  Each line is filled from `LOG_TEMPLATES` and matched against them before it is written. A line
+  that fails is replaced by a fixed line saying one was withheld. `session-review-guarantee.md`'s
+  layers 4 and 6 now say so.
+- **The current format (F26).** One throwaway Claude Code session ran on this PC's installed
+  version, 2.1.358, on an invented task, with user settings, hooks and MCP servers off, then was
+  deleted. Today's adapter read it as *read*: one exchange, three shell calls, one read, two edits
+  and a reply, matching what the task did. 2.1.358 writes many bookkeeping rows around each turn,
+  and the adapter skips them correctly. So the adapter needed no change, and the format the
+  measured report couldn't read is not this version of Claude Code. The shape is now the
+  `claude_2_1_358` fixture, in the adapter tests and the canary, and the guarantee's *Where
+  sessions live* row records 2.1.358. Only this one throwaway session was run, so Copilot CLI's
+  current version was not re-checked here.
+- **`session-review.py census`**, so the unread format can be found where the sessions are: one
+  row per store, file layout and host version, with the session count, the span of list numbers,
+  and how many were read, partly read, could not read and had no exchanges. The layout comes from
+  the path, the version from a version key, printed only if it is digits and dots. No title,
+  handle, path or text, and the output is checked like the report.
+- **The measurement's sessions were the oldest, not the newest.** Labels follow the list, newest
+  first, so Sessions 146 to 378 were the 233 oldest of the 378. The *read with a format not
+  checked* run, 115 to 369, can only be JetBrains or VS Code sessions, the two stores marked not
+  verified. One likely source of the unread ones is the old Copilot CLI
+  `history-session-state/*.json` layout, which the reader lists on purpose so that it shows as
+  could not read. The census on that machine settles it.
+- **The share goes first.** Line 1: `378 sessions: read 234, partly read 33, could not read 108, no
+  exchanges 3. Not fully read: 37%.` A percentage never rounds a share to 0% or 100%. Line 2, when
+  more than half the sessions not fully read sit in the newer half of the selection, says they are
+  mostly the newest. The design named only that direction. The mirror line, mostly the oldest, is
+  added, since that is the direction the measurement turned out to have.
+- **Definitions in an appendix (F27).** *What each fired pattern means*, at the end, holds every
+  fired pattern's definition, and the stall limit beside the stall's. The line limit doesn't count
+  it. To fit the limit, findings lose their detail from the least frequent up, first to one line
+  with their sessions and then to a count. Then the session table and session lists become counts.
+  If it still doesn't fit, `R2`. A shortened report says so on the lines under the share, with the
+  `--max-lines` that shows it whole, and no longer only at the end.
+- **The tests can't see the machine's sessions.** Two tests ran `list` in a subprocess that kept
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `APPDATA`. On a machine that sets them, the suite listed
+  that machine's real sessions. Every test and subprocess now drops all four store-root variables.
+
+**Departures, each small.** `R8`, no such folder, is new: the design's list had no code for a
+report folder that doesn't exist. The log's start line holds the mode only, not the repo, worktree,
+head and branch of Phase 0's common start line, because a branch name is free text and the log is
+fixed vocabulary. *Time by stage* is Phase 2, as the [Phases](#phases) table orders it, and is not
+in this PR.
+
 ## Pre-existing gate failures
 
 None — every local gate is green on the untouched base (`641baec`): `python -m unittest` over every
@@ -674,7 +738,7 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 | Table B cells measured | 0 of 18 | 18, where the session store has timestamps |
 | `session-review` refusal reasons that reach the caller | 0 of 2 | every one, with a code, on stdout and in the log |
 | Edits on an ADR file after `new-adr` writes it, and how many failed, were retried or overwrote the file | not measured | 0 for every ADR written with `--body-file` |
-| Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the newest | the newest read; the unread share on the report's first line |
+| Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the oldest by list order | every format the census finds read; the unread share on the report's first line |
 | Failure patterns, from the same scan | the 14 in [the second measurement](#the-problem-measured), led by retried after its own error 1,771 and turn ended with no reply 830 (lower bounds) | re-reported by the same scan, in total and per session read |
 | Pattern definitions dropped at the default line limit | 13 | 0 |
 

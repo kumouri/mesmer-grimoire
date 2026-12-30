@@ -26,6 +26,7 @@ LOG_VARS = {
     "ZETHUS_NEW_SPEC_LOG": "new-spec.log",
     "ZETHUS_OVERSEER_LOG": "overseer-gate.log",
     "ZETHUS_RUN_LOCAL_GATES_LOG": "run-local-gates.log",
+    "ZETHUS_SESSION_REVIEW_LOG": "session-review.log",
     "ZETHUS_SET_BRANCH_BASE_LOG": "set-branch-base.log",
     "ZETHUS_STOP_GUARD_LOG": "stop-guard.log",
 }

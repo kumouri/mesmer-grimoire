@@ -1044,12 +1044,13 @@ catch, and which session stores were checked against a real session.
 | Piece | Installs to | Purpose |
 |---|---|---|
 | [`skills/session-review`](skills/session-review/SKILL.md) | `.github/skills/` | The procedure: list, select with the question tool, scan, hand over the file as written |
-| [`scripts/session-review.py`](scripts/session-review.py) | `.github/zethus/scripts/` | `list` (on-screen only) and `scan --select ...`. Reads read-only, no network, spawns nothing, writes one file, by default outside any git working tree. Exit codes: `0` listed or written · `1` refused · `2` usage error |
+| [`scripts/session-review.py`](scripts/session-review.py) | `.github/zethus/scripts/` | `list` (on-screen only), `scan --select ...` and `census` (counts per store, file layout and host version only). Reads read-only, no network, spawns nothing. Writes the report, by default outside any git working tree, and a run log in the same checked vocabulary, `~/.copilot/zethus/logs/session-review.log` (`ZETHUS_SESSION_REVIEW_LOG`, `off` for none). A refusal has a code, `R1` to `R8`, and prints to stdout and stderr. Exit codes: `0` listed, counted or written · `1` refused · `2` usage error |
 
 New config keys, all optional defaults a flag can also set (see
 [`zethus.config.example.json`](zethus.config.example.json)): `sessionReview.listLimit`,
 `sessionReview.maxSessions`, `sessionReview.maxReportLines`, `sessionReview.maxTableRows`,
-`sessionReview.stallMinutes`.
+`sessionReview.stallMinutes`. `maxReportLines` doesn't count the appendix of definitions at the
+report's end, so the limit never drops what a count means.
 
 ## Maintaining this kit
 
