@@ -1,6 +1,6 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** DRAFT (not signed off; 3 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** DRAFT (not signed off; 4 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
@@ -216,11 +216,13 @@ tell which one it was. The run log below records it from now on.
 - **One flag name per meaning.** The list footer says how to list more (`--limit`) and how to scan
   more (`--max-sessions`). `scan --limit` stays a usage error, but its message names
   `--max-sessions`.
-- **A run log, in fixed vocabulary** ([question 4](#questions-for-ceryce)):
+- **A run log, in fixed vocabulary** ([question 4](#decisions)):
   `~/.copilot/zethus/logs/session-review.log`, one line per step. It holds the subcommand, the
   counts (sessions found, selected and read), the limits used, the refusal code, the exit code and
   the duration. The same vocabulary check that guards the report checks every line before it is
-  written. No title, handle, path or session text ever goes in.
+  written. No title, handle, path or session text ever goes in. The guarantee changes from "writes
+  one file" to one report plus this checked log, recorded as an
+  [amendment to `session-review-guarantee.md`](session-review-guarantee.md#amendment-2026-12-30-one-report-plus-a-checked-run-log).
 
 **Time per stage, for Table B.** Stages are inferred from the scripts run, with no marker step
 ([question 3](#decisions)). The report gains one fixed
@@ -334,7 +336,7 @@ merge them in first (F25).
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
 | 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to `run-local-gates`, `docs-pointer-check`, `gate-remediation-check`, `overseer-gate`, `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
-| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (if question 4 is yes), and the guarantee doc amended to match | A refusal is seen where it was lost. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
+| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment | A refusal is seen where it was lost. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4 | `new-adr --body-file`, only if question 5 is answered B, or if the re-measure shows edits dominate | An ADR can be written in one call | Phase 0's numbers | Its tests; the re-measure's ADR rows |
@@ -503,6 +505,11 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
    - **B — no log; refusals on stdout and stderr only.** Cost: keeps the one-file promise, but a
      refusal that scrolls away, or runs where output isn't kept, is lost again, and the re-measure
      can't count refusals.
+
+   **RULED (2026-12-30 12:10 CT, Telegram picker): "Yes, checked fixed-vocabulary log", option
+   A.** Recorded in an
+   [amendment to `session-review-guarantee.md`](session-review-guarantee.md#amendment-2026-12-30-one-report-plus-a-checked-run-log)
+   and under [Decisions](#decisions). · Decided by: Ceryce
 5. **ADR writing feels slow. Build a one-call ADR now, or measure first?**
    - **A — measure first (Recommended).** Phase 0 times `new-adr` and the re-measure counts the
      edits and hook time per ADR. `--body-file` is built only if edits dominate. Cost: the
@@ -541,15 +548,23 @@ that option. A ruling that reopens or amends a standing record is also written i
    `stage.py` marker. Because it adds no agent step that can be skipped, and no extra pair of hook
    starts per stage, and it fits the guarantee, since only enums leave the adapter. The cost: the
    minutes are approximate, and Research and Implement are the time between markers.
+4. **Yes, checked fixed-vocabulary log** (12:10 CT, option A). `session-review` keeps
+   `session-review.log`, in fixed vocabulary and checked like the report, and every refusal prints
+   to stdout and stderr. Because a refusal that scrolls away, or runs where output isn't kept, was
+   lost once already (F18), and the re-measure needs to count refusals. The cost: a second file on
+   disk, and the guarantee becomes one report plus a checked log, recorded as an
+   [amendment to `session-review-guarantee.md`](session-review-guarantee.md#amendment-2026-12-30-one-report-plus-a-checked-run-log).
 
 ## Docs updated in this change
 
 None describe this yet: this is the spec. The Zethus README gains one line pointing here.
 [`run-once-per-phase.md`](run-once-per-phase.md) gains an addendum recording question 1's ruling,
-which reopens its option B for Stage 0's survey only. Each phase updates the docs its code changes:
-the script docstrings, the README's script table, `phase-minus-one.md`,
-`session-review-guarantee.md`, the spec skills and templates, and the *Enforced where* of
-`run-once-per-phase.md`'s addendum in Phase 3.
+which reopens its option B for Stage 0's survey only.
+[`session-review-guarantee.md`](session-review-guarantee.md) gains an amendment recording question
+4's ruling, one report plus a checked run log. Each phase updates the docs its code changes: the
+script docstrings, the README's script table, `phase-minus-one.md`, layers 4 and 6 of
+`session-review-guarantee.md` in Phase 1, the spec skills and templates, and the *Enforced where*
+of `run-once-per-phase.md`'s addendum in Phase 3.
 
 ## Self-check
 

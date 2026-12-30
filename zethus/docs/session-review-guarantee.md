@@ -9,6 +9,7 @@
 | Enforced where | [`../scripts/session-review.py`](../scripts/session-review.py) (`action`, `pair`, `render`, `check_report`); [`../skills/session-review/SKILL.md`](../skills/session-review/SKILL.md); `tests/test_zethus_session_review.py` |
 | Supersedes | — |
 | Superseded by | — |
+| Amended | 2026-12-30: the script may write one report plus a checked run log, in the same fixed vocabulary, and every refusal prints to stdout and stderr ([below](#amendment-2026-12-30-one-report-plus-a-checked-run-log)) |
 
 ## Decision
 
@@ -44,6 +45,32 @@ Timestamps are too specific, so the report has dates and whole-minute durations 
 The canary test fills every field an adapter touches with a marker, for every store, then asserts
 that none reaches the report, the scan's output or any file written. It also asserts that the
 patterns fired on that same data, because an adapter that dropped everything would otherwise pass.
+
+## Amendment, 2026-12-30: one report plus a checked run log
+
+A measurement run scanned 31 sessions twice, and both scans exited 1 with no report. Every refusal
+went to stderr only, and the stderr never reached the person who ran it, so the reason was lost
+([what each check costs](check-cost.md#2-session-review-the-limit-the-lost-reason-and-time-per-stage)).
+
+Ceryce ruled on 2026-12-30, on a Telegram picker, **yes, a checked fixed-vocabulary log**. Layer 6's
+"writes one file" becomes **one report plus a checked run log**:
+
+- **The log** is `~/.copilot/zethus/logs/session-review.log`, one line per step: the subcommand,
+  the counts (sessions found, selected and read), the limits used, the refusal code, the exit code
+  and the duration. It is built from fixed text and integers, like the report.
+- **The same check guards it.** Every line is matched against the vocabulary before it is written,
+  as `check_report` matches the report. A line that fails is not written. No title, handle, path or
+  session text ever goes in, and the canary test covers the log as it covers the report.
+- **Every refusal prints to stdout and to stderr,** with a fixed code (`R1` to `R7`) and the flag
+  that lifts it, so a caller that keeps only one stream still sees it.
+
+The rest of this record is unchanged: no network, nothing spawned, and the report's default path is
+outside git. What layer 4 withholds, an exception's message and a traceback's text, stays withheld.
+The internal error gains its type and the line in this script where it was raised, which hold no
+transcript text.
+
+**Not built yet.** Phase 1 of [what each check costs](check-cost.md#phases) builds it, and rewrites
+layers 4 and 6 above to match. Until then the script writes one file, as layer 6 says.
 
 ## What it can't catch
 
