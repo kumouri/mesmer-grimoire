@@ -22,8 +22,8 @@ fixes specced (2026-12-30). This spec covers five things:
 1. A result cache for `baseline-gates.py survey`, and why the same commit was surveyed more than
    once.
 2. `session-review.py`: why a scan of 31 sessions failed twice, why the reason wasn't seen, why a
-   later full run couldn't read the newest sessions, and time per stage (agent time and waiting
-   time) in its report.
+   later full run couldn't read the newest sessions and lost definitions to its line limit, and
+   time per stage (agent time and waiting time) in its report.
 3. Duration and identifier logging for every check and guard, cheap enough to leave on.
 4. Why `new-adr` shows 2,888 writes against `new-spec`'s 25, and whether ADR writing is slow.
 5. How to re-measure, so the same measurement run after the fix shows the change.
@@ -92,8 +92,18 @@ failing on the current transcript format, and every count below leans toward old
 | Long stall | 384 |
 | Files edited, nothing run after | 326 |
 | Command failed at the parser | 232 |
+| User corrected or interrupted the agent | 228 |
+| Question answered with edits | 67 |
+| Turn ended with a background command running | 34 |
+| Change request answered with only talk | 20 |
+| Claimed done after a failed command | 6 |
+| Asked to stop or wait, kept acting | 3 |
+| Run request with no command run | 2 |
+| Flip-flopped between two edits | not seen |
 
 Each pattern count is a lower bound, since 141 sessions were unread or only partly read. The
+report also ended by saying it had been shortened to fit, with 13 patterns' definitions lost, and
+told the reader to raise the line limit to see them (F27). The
 commonest pattern, a retry straight after the agent's own error, is the churn Ceryce's reason for
 [question 5](#decisions) describes, though the report counts it across all tools and doesn't split
 out edits.
@@ -130,6 +140,7 @@ The headline numbers this spec must move are in [Before and after](#before-and-a
 | F24 | The agent file has 167 characters left under its 28,000 budget (the plugin copy, 189) | `scripts/check_zethus_agent_budget.py`, run 2026-12-30 | ran it |
 | F25 | Open PRs #105 and #106 (local docs, Phases 2 and 3) change `new-adr.py`, `new-spec.py`, `baseline-gates.py` and `run-local-gates.py`. #106 adds a commit, in the local docs repo, to every `new-adr` write | `git diff origin/develop...origin/feature/zethus-local-docs-phase3 --stat` | read |
 | F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest, and read a long run of recent ones with a format not checked on a real session. The stores' formats were last checked in November 2026 | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*) | measured, 2026-12-30 |
+| F27 | The same report, at the default line limit, dropped 13 patterns' definitions and said so only in its last line. A reader at the default limit gets counts without what they count | the second measurement ([above](#the-problem-measured)) | measured, 2026-12-30 |
 
 **What this research did not cover.** The measured install's logs: they are not in this repo, and
 this spec quotes only the measurement's numbers. Whether the Copilot CLI gives an agent's shell
@@ -278,6 +289,17 @@ with the limit and the hidden refusal:
   read as a percentage. A second fixed line says when the unread sessions are mostly the newest,
   so a skew toward old sessions is never silent. The counts below those lines stay as they are.
 
+**The line limit drops definitions (F27).** It is the same kind of fault as the hidden refusal:
+the default quietly withholds what the reader needs, and says so only at the end. Fixed in Phase 1
+too:
+
+- **Every pattern that fires keeps its definition at the default limit.** Definitions go in a
+  fixed appendix at the end of the report, one per pattern that fired, and the line limit never
+  applies to that appendix. When the limit has to shorten the report, it cuts findings' detail
+  rows, never a definition.
+- **A shortened report says so first.** If anything was cut, a fixed line under the unread share
+  says what was cut and which flag shows it, rather than a closing line alone.
+
 **Time per stage, for Table B.** Stages are inferred from the scripts run, with no marker step
 ([question 3](#decisions)). The report gains one fixed
 section, *Time by stage*: one row per stage with agent minutes, waiting minutes and the sessions
@@ -415,7 +437,7 @@ merge them in first (F25).
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
 | 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to `run-local-gates`, `docs-pointer-check`, `gate-remediation-check`, `overseer-gate`, `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
-| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
+| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4 | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
@@ -462,6 +484,7 @@ None needed.
 | 1 | Every session-review log line passes the vocabulary check; a line built with a title in it is refused | unit | The log can't become a second copy of a session |
 | 1 | A fixture from a throwaway session on the current host version is read, not *could not read*, and its canary markers reach no output | unit | F26's format gap is closed without weakening the guarantee |
 | 1 | A scan where some sessions can't be read puts the read, partly read, could not read and no exchanges counts and the unread share on the report's first line, and the skew line when the unread ones are the newest | unit | An unread share is never silent |
+| 1 | A scan where every pattern fires, at the default line limit, has every pattern's definition in the appendix; a limit low enough to shorten the report cuts detail rows only, and says so on a line near the top | unit | F27 is closed: the default never drops a definition |
 | 2 | Fixture sessions give the expected agent and waiting minutes per stage; a session with no Zethus script shows *no stage seen* | unit | Table B is measurable, and an unknown is never a zero |
 | 3 | Same key: the second survey is a hit, runs no gate (a gate that writes a sentinel file proves it) and prints `CACHED` | unit | A hit is a hit, and is labelled |
 | 3 | Changing the commit, an untracked file, a gate's argv, the config bytes or a tool's mtime each makes a miss, and the log names the part that differed | unit | The key catches what the measurement said a commit-only key would miss |
@@ -520,8 +543,8 @@ millisecond stamps are the ones written after Phase 0.
    The report's *Time by stage* section is Table B. If the scan refuses, its code is on stdout and
    in `session-review.log`. The same scan re-reports the second measurement's counts, each from the
    report's own line, so they compare one for one: sessions read, partly read, could not read and
-   no exchanges; turns by how they ended; actions by category; and the six failure patterns that
-   measurement counted. Read them beside the unread share on the report's first line. A pattern
+   no exchanges; turns by how they ended; actions by category; and every failure pattern that
+   measurement counted, including the one not seen. Read them beside the unread share on the report's first line. A pattern
    count rises when more sessions are read, so compare the counts per session read as well as the
    totals.
 5. **The overhead.** `check-cost.py --overhead` re-runs Phase 0's benchmark and prints the
@@ -544,7 +567,8 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 | `session-review` refusal reasons that reach the caller | 0 of 2 | every one, with a code, on stdout and in the log |
 | Edits on an ADR file after `new-adr` writes it, and how many failed, were retried or overwrote the file | not measured | 0 for every ADR written with `--body-file` |
 | Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the newest | the newest read; the unread share on the report's first line |
-| Failure patterns, from the same scan | retried after its own error 1,771; turn ended with no reply 830; same failure in more than one session 474; long stall 384; files edited, nothing run after 326; command failed at the parser 232 (lower bounds) | re-reported by the same scan, in total and per session read |
+| Failure patterns, from the same scan | the 14 in [the second measurement](#the-problem-measured), led by retried after its own error 1,771 and turn ended with no reply 830 (lower bounds) | re-reported by the same scan, in total and per session read |
+| Pattern definitions dropped at the default line limit | 13 | 0 |
 
 ## Out of scope
 
