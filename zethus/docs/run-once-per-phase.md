@@ -9,6 +9,7 @@
 | Enforced where | The stage table in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) (preconditions, *Done when*); [`../skills/test-plan/SKILL.md`](../skills/test-plan/SKILL.md) (*After implementing — verify*); [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md); [`../skills/docs-sync-check/SKILL.md`](../skills/docs-sync-check/SKILL.md); [`../skills/zethus-pr-description/SKILL.md`](../skills/zethus-pr-description/SKILL.md) step 1; `tests/test_zethus.py` |
 | Supersedes | the stage order Gates (5) → Docs (6), and the Stage 3 exit "tests exist and pass" |
 | Superseded by | — |
+| Amended | 2026-12-30: option B is reopened for Stage 0's `baseline-gates.py survey` only. `run-local-gates` and Stage 6 stay uncached ([below](#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result)) |
 
 ## Decision
 
@@ -39,6 +40,34 @@ had barely changed. Three repetitions came from the procedure itself:
 Ceryce ruled on 2026-10-19 to build these three, together with a coarser todo cadence
 ([plan update cadence](plan-update-cadence.md)), in one change.
 
+## Addendum, 2026-12-30: Stage 0's survey may reuse a cached result
+
+A measurement run on a real install found the Stage 0 survey (`baseline-gates.py survey`) repeated
+on the same commit and gates, 10 times among the 45 runs that could be matched, at an average of
+about 5 minutes a run. The repeats follow honest paths: two worktrees cut from one base, a new
+session on the same branch, an incomplete survey re-run after a toolchain fix
+([what each check costs](check-cost.md#assumptions-checked)).
+
+Ceryce ruled on 2026-12-30, on a Telegram picker, to **cache the Stage 0 survey only**. A survey is
+reused when every part of its key matches: the commit, the untracked files, the effective gate
+list, the config bytes, the toolchain and the two scripts. It is reported as `CACHED, not re-run`
+with the run it came from, and `--fresh` forces a run. Option B below stays declined for everything
+else: `run-local-gates` keeps no cache, and Stage 6 runs every gate fresh on the exact tree that is
+pushed.
+
+Why the 2026-10-19 reasons don't bind the survey:
+
+- **"A cached green isn't a run."** The survey proves nothing that is pushed. It describes the
+  untouched base so the spec can plan Phase -1, and a reused result says so in its own words, so it
+  is never reported as a run. The rule "never report a gate as passed if you didn't run it" still
+  binds Stage 6 in full.
+- **"SNAPSHOT dependencies make it impure."** They still do, and no key can see them cheaply. A
+  cached survey is bounded by an age limit, by a per-gate opt-out for a gate that pulls moving
+  dependencies, and by Stage 6, which never reads the cache.
+
+**Not built yet.** Phase 3 of [what each check costs](check-cost.md#phases) builds the cache. Until
+then every survey runs, and this addendum's *Enforced where* is filled in by that phase.
+
 ## Options considered
 
 | Option | What it means | What it costs | |
@@ -64,5 +93,7 @@ Ceryce ruled on 2026-10-19 to build these three, together with a coarser todo ca
 
 ## Why not the others
 
-- **B — cache gate results:** declined; a cache only hides the second run that A removes.
+- **B — cache gate results:** declined; a cache only hides the second run that A removes. Reopened
+  on 2026-12-30 for Stage 0's survey alone, which pushes nothing
+  ([addendum](#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result)).
 - **C — do nothing:** the cost is paid on every phase of every change.

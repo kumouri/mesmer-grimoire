@@ -1,6 +1,6 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** DRAFT (not signed off; five [questions](#questions-for-ceryce) open) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** DRAFT (not signed off; 1 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
@@ -9,7 +9,8 @@
 
 > Every `file:line` below is cited at commit `641baec`, the tip of `develop` when this was written.
 > This is a spec only: no code changes in this PR. The five decisions only Ceryce can make are
-> [Questions for Ceryce](#questions-for-ceryce), and the design marks where each one applies.
+> [Questions for Ceryce](#questions-for-ceryce). The design is written to each ruling, recorded
+> under [Decisions](#decisions), and marks where a question still open applies.
 
 ## The ask
 
@@ -117,8 +118,10 @@ both ways.
 3. **That a cache contradicts the 2026-10-19 ruling.** It does, in part. That ruling was about
    `run-local-gates`, the run that proves a pushed tree (F21). Stage 0's survey describes the
    untouched base so the spec can plan Phase -1. Nothing is pushed on its word, and Stage 6 still
-   runs every gate fresh. This changes **Design**: the cache is for `survey` only, and reopening
-   the ruling for it is [question 1](#questions-for-ceryce).
+   runs every gate fresh. This changes **Design**: the cache is for `survey` only. Ceryce reopened
+   the ruling for it, and for nothing else, on 2026-12-30 ([question 1](#decisions)). The
+   reopening is recorded as an
+   [addendum to `run-once-per-phase.md`](run-once-per-phase.md#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result).
 4. **That session-review's second scan failed on its limit.** If `--limit 31` was passed to
    `scan`, argparse refused it with exit 2 (F17), not the exit 1 recorded. If `--max-sessions 31`
    was passed, the limit passed, and something later refused the scan: the report length, the
@@ -330,7 +333,7 @@ merge them in first (F25).
 | 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to `run-local-gates`, `docs-pointer-check`, `gate-remediation-check`, `overseer-gate`, `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
 | 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (if question 4 is yes), and the guarantee doc amended to match | A refusal is seen where it was lost. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
-| 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. If question 1 chooses A, `run-once-per-phase.md` gets an addendum | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
+| 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4 | `new-adr --body-file`, only if question 5 is answered B, or if the re-measure shows edits dominate | An ADR can be written in one call | Phase 0's numbers | Its tests; the re-measure's ADR rows |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
@@ -440,7 +443,8 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
   Ranking them waits for the numbers.
 - **The two `base-freshness` checkpoints.** Kept, as the measurement suggested and as
   `base-freshness-cadence.md` decided. It gains only the common log fields.
-- **Caching `run-local-gates`.** The 2026-10-19 decision stands for it (F21).
+- **Caching `run-local-gates`.** The 2026-10-19 decision stands for it (F21), and the 2026-12-30
+  addendum that reopened it for Stage 0's survey says so.
 - **What `approval_guard` logs.** Its event rows hold clipped tool arguments and prompts
   (`approval_guard.py:769-786`). Whether that should shrink is a separate question.
 - **Hook spawn cost.** Two interpreter starts per tool call (F8) may turn out to be the biggest
@@ -460,6 +464,11 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
      agent remembering.
    - **C — do nothing.** Cost: about 51 minutes per measurement window keeps going to repeats,
      and `baseline-gates` stays the most expensive check per catch (about 14.7 min).
+
+   **RULED (2026-12-30 12:08 CT, Telegram picker): "Cache the Stage 0 survey only", option A.**
+   Recorded in an
+   [addendum to `run-once-per-phase.md`](run-once-per-phase.md#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result)
+   and under [Decisions](#decisions). · Decided by: Ceryce
 2. **How long may a cached survey be reused, given state git can't see (installed packages, a
    local Maven repo, SNAPSHOT dependencies)?**
    - **A — 24 hours by default, set by `baselineGates.cacheHours`, plus `"cache": false` per gate
@@ -498,12 +507,28 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 - **The fixes are specced, rather than built straight off the measurement.** Ceryce's choice,
   2026-12-30.
 
+The rulings on the [questions](#questions-for-ceryce), each given by Ceryce on 2026-12-30 on a
+Telegram picker, quoted by the label she chose. Each reason and cost is the one the spec gave for
+that option. A ruling that reopens or amends a standing record is also written into that record.
+
+1. **Cache the Stage 0 survey only** (12:08 CT, option A). `baseline-gates.py survey` reuses a
+   result whose full key matches (§1), labelled `CACHED` with its source run, and `--fresh` forces
+   a run. `run-local-gates` and Stage 6 stay uncached. Because the survey only describes the
+   untouched base for planning, nothing is pushed on its word, and Stage 6 still runs every gate
+   fresh, while a rule in the skill would miss the repeats across worktrees and new sessions that
+   are most of them (F1, F2). The cost: about 200 lines and their tests, and a Stage 0 result is
+   reused, not re-proved. It reopens the 2026-10-19 decision against caching gate results (F21)
+   for this one use, recorded as an
+   [addendum to `run-once-per-phase.md`](run-once-per-phase.md#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result).
+
 ## Docs updated in this change
 
-None describe this yet: this is the spec. The Zethus README gains one line pointing here. Each
-phase updates the docs its code changes: the script docstrings, the README's script table,
-`phase-minus-one.md`, `session-review-guarantee.md`, the spec skills and templates, and
-`run-once-per-phase.md` if question 1 is answered A.
+None describe this yet: this is the spec. The Zethus README gains one line pointing here.
+[`run-once-per-phase.md`](run-once-per-phase.md) gains an addendum recording question 1's ruling,
+which reopens its option B for Stage 0's survey only. Each phase updates the docs its code changes:
+the script docstrings, the README's script table, `phase-minus-one.md`,
+`session-review-guarantee.md`, the spec skills and templates, and the *Enforced where* of
+`run-once-per-phase.md`'s addendum in Phase 3.
 
 ## Self-check
 
