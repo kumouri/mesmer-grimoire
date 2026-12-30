@@ -1,16 +1,16 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** DRAFT (not signed off; 5 of 5 [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** SIGNED-OFF (all five [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
 
-**Requested by:** Ceryce Armstrong · **Signed off:** not yet · **Written by:** Claude Code (AI agent)
+**Requested by:** Ceryce Armstrong · **Signed off:** Ceryce Armstrong, 2026-12-30 · **Written by:** Claude Code (AI agent)
 
 > Every `file:line` below is cited at commit `641baec`, the tip of `develop` when this was written.
-> This is a spec only: no code changes in this PR. The five decisions only Ceryce can make are
-> [Questions for Ceryce](#questions-for-ceryce). The design is written to each ruling, recorded
-> under [Decisions](#decisions), and marks where a question still open applies.
+> This is a spec only: no code changes in this PR. The five decisions only Ceryce could make are
+> [Questions for Ceryce](#questions-for-ceryce). She ruled on all five on 2026-12-30, each is
+> recorded under [Decisions](#decisions), and the design is written to them.
 
 ## The ask
 
@@ -436,7 +436,7 @@ merge them in first (F25).
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to `run-local-gates`, `docs-pointer-check`, `gate-remediation-check`, `overseer-gate`, `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
+| 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
 | 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
@@ -591,6 +591,10 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
   to size it. That is a follow-up spec, not this one.
 
 ## Questions for Ceryce
+
+All five are ruled. Ceryce answered each on 2026-12-30 on a Telegram picker, choosing the
+recommended option for questions 1 to 4 and option B for question 5. Each question keeps its
+options as asked, with the ruling below them.
 
 1. **Reopen the 2026-10-19 "don't cache gate results" decision for Stage 0's survey only?**
    - **A — cache `survey` only (Recommended).** Stage 0 reuses a result with the full key, labelled
