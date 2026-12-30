@@ -443,9 +443,13 @@ class ScriptsFillTheFields(Hermetic):
         self.assertFalse((self.repo / "docs").exists())
 
     def test_scripts_log_which_source_won(self):
-        self.git_name(NAME)
-        self.adr("Use the outbox")
-        log = self.log_text()
+        # new-adr keeps its own log (docs/check-cost.md Phase 0), its identity lines in it too.
+        adr_log = self.home / "new-adr.log"
+        with mock.patch.dict(os.environ, {"ZETHUS_NEW_ADR_LOG": str(adr_log)}):
+            self.git_name(NAME)
+            self.adr("Use the outbox")
+        log = adr_log.read_text(encoding="utf-8")
+        self.assertEqual(self.log_text(), "", "identity.log keeps identity.py and the hook only")
         self.assertIn("new-adr: 2026-01-15-use-the-outbox", log)
         self.assertIn("identity: resolved from git config user.name (step 2)", log)
         self.assertIn("new-adr: wrote docs/adr/2026-01-15-use-the-outbox.md", log)

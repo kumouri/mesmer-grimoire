@@ -45,6 +45,11 @@ Three subcommands, one per overseer row in the shared spec's table:
 
 Values that came from git blobs, config files, or fixture manifests are treated as adversarial input
 for the credential subcommand: it prints the *name* of a flagged variable or key, never its value.
+
+The run log is ``~/.copilot/zethus/logs/overseer-gate.log`` unless ``--log`` or
+``$ZETHUS_OVERSEER_LOG`` names another (``off`` turns it off): the common start line with the
+subcommand, the verdict (``clear``, ``gaps found`` or ``usage error``) and
+``exit <code> in <seconds>s``. No gap's text, so never a variable name or a value.
 """
 from __future__ import annotations
 
@@ -57,12 +62,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import UsageError, cfg, find_repo_root, load_config, rel  # noqa: E402
+from _common import (RunLog, UsageError, cfg, find_repo_root, load_config, logged, rel,  # noqa: E402
+                     run_log_path)
 from _ledger import LedgerError, REQUIRED_SECTIONS, parse_constitution  # noqa: E402
 from _session_state import (  # noqa: E402
     UNCLASSIFIED, SessionStateError, read_session_ledger, still_reads_http_session,
 )
 
+LOG_ENV = "ZETHUS_OVERSEER_LOG"
+LOG_NAME = "overseer-gate.log"
 DEFAULT_ENVIRONMENTS = ("dev", "test", "staging", "prod")
 DEFAULT_KEY_PATTERN = r"(?i)(password|secret|token|api[_-]?key|credential|conn(ection)?string)"
 PII_PATTERNS = (
@@ -400,6 +408,8 @@ def build_parser() -> argparse.ArgumentParser:
                                 description="Deterministic modernization stage gates.")
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
+    p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
+                                 f"~/.copilot/zethus/logs/{LOG_NAME})")
     sub = p.add_subparsers(dest="command", required=True)
 
     c = sub.add_parser("constitution", help="gate before Stage 3 (Implement)")
@@ -432,6 +442,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+
+    def body() -> int:
+        code = _main(args)
+        log("  verdict: " + {0: "clear", 1: "gaps found", 2: "usage error"}.get(code, str(code)))
+        return code
+    return logged("overseer-gate", log, Path(args.repo) if args.repo else None, body,
+                  mode=args.command)
+
+
+def _main(args) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)

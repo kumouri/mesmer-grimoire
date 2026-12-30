@@ -31,6 +31,12 @@ file and the line to add (``docs-location.py --exclude`` adds it). The output th
 its own, with no remote (made so on first write if it isn't yet), and the new spec is committed
 there, so local docs keep history and survive ``git clean -fdx``. Unset, nothing changes.
 
+**The run log.** ``~/.copilot/zethus/logs/new-spec.log`` unless ``$ZETHUS_NEW_SPEC_LOG`` names
+another (``off`` turns it off): the common start line (``_common.RunLog.start``), the path, the
+identity resolution's steps and source (never its values), each step's milliseconds, and
+``exit <code> in <seconds>s``. Before ``docs/check-cost.md`` Phase 0 these lines went to
+``identity.log``; ``check-cost.py`` reads both.
+
 Exit codes: 0 created · 2 usage error (bad kind or date, empty title, file already exists, nobody
 to name as the owner, a local docs folder git doesn't ignore or that is outside the repo).
 """
@@ -43,9 +49,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     UsageError, cfg, check_date, commit_local, docs_root, ensure_local_repo, fill, find_repo_root,
-    load_config, read_template, require_ignored, slugify, today, where_line, write_new,
+    load_config, read_template, require_ignored, run_log_path, slugify, today, where_line, write_new,
 )
-from _identity import AGENT, RunLog, log_path, require  # noqa: E402
+from _identity import AGENT, RunLog, require  # noqa: E402
+
+LOG_ENV = "ZETHUS_NEW_SPEC_LOG"
+LOG_NAME = "new-spec.log"
 
 KINDS = {"full": "spec-full.md", "minimum": "spec-minimum.md"}
 
@@ -74,7 +83,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
     args = p.parse_args(argv)
-    log = RunLog(log_path())
+    log = RunLog(run_log_path(None, LOG_ENV, LOG_NAME))
+    log.start("new-spec", Path(args.repo) if args.repo else None, mode=args.kind,
+              owner="given" if args.owner is not None else "resolved")
+    code = 2
+    try:
+        code = _main(args, log)
+        return code
+    finally:
+        log.exit("new-spec", code)
+        log.close()
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)
@@ -89,30 +110,35 @@ def main(argv: list[str] | None = None) -> int:
             raise UsageError(f"refusing to overwrite existing file: {path.name}")
         require_ignored(where, path)
         log(f"new-spec: {where_line(where, path)} ({args.kind})")
-        owner, owner_from = require(args.owner, "who owns this spec", repo, config=args.config,
-                                    log=log)
-        if args.requester is None and args.owner is None:
-            requester, requester_from = owner, owner_from
-        else:
-            requester, requester_from = require(args.requester, "who asked for it", repo,
-                                                config=args.config, log=log)
-        write_new(path, fill(template, {
-            "title": title, "date": date, "owner": owner, "requester": requester,
-            "writtenBy": AGENT, "signedOff": "not yet", "status": "DRAFT",
-        }))
+        with log.step("identity"):
+            owner, owner_from = require(args.owner, "who owns this spec", repo,
+                                        config=args.config, log=log)
+            if args.requester is None and args.owner is None:
+                requester, requester_from = owner, owner_from
+            else:
+                requester, requester_from = require(args.requester, "who asked for it", repo,
+                                                    config=args.config, log=log)
+        log(f"  identity: owner from {owner_from}; requester from {requester_from}")
+        with log.step("write"):
+            write_new(path, fill(template, {
+                "title": title, "date": date, "owner": owner, "requester": requester,
+                "writtenBy": AGENT, "signedOff": "not yet", "status": "DRAFT",
+            }))
         log(f"new-spec: wrote {where_line(where, path)}")
         print(f"created {where_line(where, path)} ({args.kind}, DRAFT)")
         print(f"owner: {owner} ({owner_from}); requested by: {requester} ({requester_from})")
-        for line in local_history(where, [path], f"spec: {path.stem} ({args.kind}, DRAFT), by new-spec",
-                                  log):
+        lines: list[str] = []
+        if where.local:
+            with log.step("local docs commit"):
+                lines = local_history(where, [path],
+                                      f"spec: {path.stem} ({args.kind}, DRAFT), by new-spec", log)
+        for line in lines:
             print(line)
         return 0
     except UsageError as exc:
         log(f"new-spec: usage error: {exc}")
         print(f"new-spec: {exc}", file=sys.stderr)
         return 2
-    finally:
-        log.close()
 
 
 if __name__ == "__main__":

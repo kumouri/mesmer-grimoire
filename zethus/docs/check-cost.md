@@ -458,7 +458,64 @@ arguments. *As built* records which of the two it is.
 
 ### As built
 
-Nothing built yet.
+**Phase 0** (measurement only; no verdict, exit code or decision changed):
+
+- **Tests stop writing the real logs.** `tests/__init__.py` points all 13 `ZETHUS_*_LOG`
+  variables at one temporary folder before any module loads. A test checks that list against
+  every such variable in the kit's source, and a guard test runs `new-adr` as a subprocess and
+  checks that its id reaches neither the real `identity.log` nor the real `new-adr.log` (F12).
+- **`RunLog`** (`_common.py`) stamps to the millisecond, and so does its run id. `start()` writes
+  the common start line: `repo` and `worktree` as 12-character hashes, `head`, `branch` and
+  `session`. These are read from the files under `.git`, with no git process. `exit()` writes
+  `exit <code> in <seconds>s`, and `step()` times a step. Every script that keeps a run log now
+  writes both lines, `docs-location`, `set-branch-base` and `identity.py` included, so "every
+  script's log" holds. `baseline-gates` no longer puts the repo folder's name on its start line.
+- **New logs:** `run-local-gates.log` has the config source, the gate signature, and each gate's
+  status, seconds, exit and command, with a path outside the repo shown as `…/<name>`. It also
+  has the waivers and the verdict. `docs-pointer-check.log`, `gate-remediation-check.log` and
+  `overseer-gate.log` hold the inputs as counts, the verdict, the exit and the duration.
+  `new-adr.log` and `new-spec.log` hold the identity step's milliseconds and source, the write,
+  the capture candidate and the local docs commit. `baseline-gates` surveys log the same gate
+  signature, so repeats can be counted on the commit and the gates.
+- **Both hooks:** `ts` to the millisecond, `run` on every row, and `ms` on `stop_guard`'s row and
+  on `approval_guard`'s decision row. The hooks still log the event before they decide.
+- **`check-cost.py`** prints Table A from the logs, in either format, with `--since`. It applies
+  the counting rules in [How to re-measure](#how-to-re-measure), step 1, and splits `new-adr` runs
+  into `--deciders` given and resolved. Its test builds a fixture in the format the logs had at
+  `641baec`, with Table A's counts, and checks every row against the table in this spec.
+  `--overhead` is the benchmark.
+
+**Departures from the design, each small.** The gate signature is on its own `gates: signature`
+line in the same run, not on the start line, because the gates are resolved after the log opens.
+A log line still holds a repo-relative path or a spec's name where it did before: those are inside
+the repo. The re-measure's per-ADR edit counts (step 3's list) are left to Phase 4, which the
+re-measure judges. Table B is left to Phases 1 and 2. Opening a log now makes its folder only when
+it is missing, because `mkdir` on every write cost about 0.3 ms on Windows.
+
+**Session-id probe, 2026-12-30.** Under the Copilot CLI 1.0.130 on Windows, a shell command the
+agent ran saw `COPILOT_AGENT_SESSION_ID`, and its value was the session's own id: the one
+`--resume` takes. So scripts log `session=` with its first 12 characters, the same length
+`approval_guard` logs. The probe recorded variable names only, never values. VS Code was not
+probed. Its sessions log `session=-` until someone checks it, and the `approval_guard` join
+stays the fallback there.
+
+**Overhead benchmark, 2026-12-30.** `check-cost.py --overhead`, 50 runs per arm with the two arms
+interleaved, Idle priority, 4 threads, Python 3.14 on Windows 10:
+
+| Run | Median ms, log off | Median ms, log on | Added |
+|---|---|---|---|
+| `RunLog` for one script run (open, start, 10 lines, exit), in-process | 0.035 | 1.573 | **+1.54** |
+| `approval_guard`'s two rows, in-process | 0.081 | 1.238 | **+1.16** |
+| `stop_guard`'s row, in-process | 0.018 | 0.503 | **+0.49** |
+| `approval_guard pre`, as a process | 211.5 | 231.9 | can't tell: 115 ms spread |
+| `stop_guard prompt`, as a process | 197.6 | 196.2 | can't tell: 45 ms spread |
+| `gate-remediation-check`, as a process | 315.5 | 297.9 | can't tell: 164 ms spread |
+
+Every in-process cost is inside the 2 ms budget. A process start varies by far more than 2 ms, so
+the three process rows can't show logging's share. What they do show is the hook spawn cost
+(F8): about 200 ms per hook run on this machine, which is about 0.4 s per tool call for
+`approval_guard`'s `pre` and `post`. Logging is not the cost there. Merging those hooks is still
+[out of scope](#out-of-scope).
 
 ## Pre-existing gate failures
 

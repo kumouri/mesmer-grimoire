@@ -61,7 +61,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config, rel,  # noqa: E402
-                     run_log_path)
+                     run_log_path, shown_argv)
 
 LOG_ENV = "ZETHUS_BASELINE_LOG"
 LOG_NAME = "baseline-gates.log"
@@ -231,6 +231,8 @@ def survey(args, log: RunLog) -> int:
         gates, evidence = mod.discover(repo)
         source = "auto-discovered from " + (", ".join(evidence) or "nothing")
     log(f"  gates from: {source}: {', '.join(g.name for g in gates) or 'none'}")
+    if gates:
+        log(f"  gates: signature {mod.gate_signature(gates, args.timeout)} ({len(gates)} gate(s))")
     if not gates:
         print("baseline-gates: no gates found, so there is nothing to survey. Configure gates.steps from "
               "the CI config (pre-push-gates, step 1) and re-run. No gates is not a green base.")
@@ -239,10 +241,11 @@ def survey(args, log: RunLog) -> int:
     tracked = tracked_files(repo)
     findings: list[Finding] = []
     for g in gates:
-        log(f"  gate {g.name}: run `{g.display}` ({g.source})")
+        log(f"  gate {g.name}: run `{shown_argv(g.argv, repo)}` ({g.source})")
         mod.run_gate(g, repo, args.timeout)
-        secs = f"{g.seconds:.1f}s" if g.seconds is not None else "-"
-        log(f"  gate {g.name}: {g.status} in {secs}" + (f" ({g.note})" if g.note else ""))
+        secs = f"{g.seconds:.3f}s" if g.seconds is not None else "-"
+        code = g.returncode if g.returncode is not None else "-"
+        log(f"  gate {g.name}: {g.status} in {secs} exit {code}" + (f" ({g.note})" if g.note else ""))
         if g.status == "FAIL":
             mine = extract(g.name, g.output, repo, tracked)
             if not mine:
@@ -460,21 +463,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
-    log(f"baseline-gates: start mode={args.mode} repo={Path(args.repo).name if args.repo else '(cwd)'} "
-        f"config={args.config or '(resolved)'} record={args.record or '(git dir)'}")
+    log.start("baseline-gates", Path(args.repo) if args.repo else None, mode=args.mode,
+              config="given" if args.config else "(resolved)",
+              record="given" if args.record else "(git dir)")
     try:
         code = survey(args, log) if args.mode == "survey" else scope(args, log)
     except UsageError as exc:
         log(f"  usage error: {exc}")
-        log("baseline-gates: exit 2")
+        log.exit("baseline-gates", 2)
         log.close()
         print(f"baseline-gates: {exc}", file=sys.stderr)
         return 2
     except Exception:
         log("baseline-gates: unexpected error\n" + traceback.format_exc().rstrip())
+        log.exit("baseline-gates", "crash")
         log.close()
         raise
-    log(f"baseline-gates: exit {code}")
+    log.exit("baseline-gates", code)
     log.close()
     return code
 

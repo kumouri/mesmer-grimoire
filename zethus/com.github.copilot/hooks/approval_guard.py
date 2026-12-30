@@ -46,7 +46,9 @@ Every event is logged first, one JSON line, flushed per line, to
 ``~/.copilot/zethus/logs/approval-guard.log`` (``$ZETHUS_APPROVAL_GUARD_LOG`` moves it,
 ``off`` stops it): mode, hook event name, top-level keys, tool name, argument and result
 keys with clipped, redacted values, then the decision. It exists to capture what each
-host really sends, so stricter checks are built on real payloads rather than guesses.
+host really sends, so stricter checks are built on real payloads rather than guesses. Both
+rows carry ``ts`` to the millisecond and ``run``, one id per invocation, so they join; the
+decision row also carries ``ms``, the handler's time (docs/check-cost.md §3).
 
 Off switch: ``ZETHUS_APPROVAL_GUARD=off`` in the host's environment, or an empty file at
 ``~/.copilot/zethus/approval-guard.off``. Either makes every call go through (still
@@ -752,16 +754,38 @@ def shape(value):
     return clip(value)
 
 
-def write_log(row: dict) -> None:
-    """Append one line and flush it. Never raises: a log that can't be written costs nothing."""
+_RUN = {"id": "", "t0": 0.0}
+
+
+def begin_run() -> None:
+    """Start one invocation's clock and id: its start to the millisecond and the pid. Both rows of a
+    run carry ``run``, so they join (docs/check-cost.md §3)."""
+    now = datetime.now()
+    _RUN["id"] = f"{now.strftime('%Y%m%dT%H%M%S')}.{now.microsecond // 1000:03d}-{os.getpid()}"
+    _RUN["t0"] = time.perf_counter()
+
+
+def write_log(row: dict, timed: bool = False) -> None:
+    """Append one line and flush it. Never raises: a log that can't be written costs nothing.
+    Every row has ``ts`` to the millisecond and ``run``; a decision row (``timed``) also has
+    ``ms``, the handler's time from the start of the run to the decision."""
     path = log_path()
     if path is None:
         return
-    row = {"ts": datetime.now().isoformat(timespec="seconds"), **row}
+    if not _RUN["id"]:
+        begin_run()
+    row = {"ts": datetime.now().isoformat(timespec="milliseconds"), "run": _RUN["id"], **row}
+    if timed:
+        row["ms"] = round((time.perf_counter() - _RUN["t0"]) * 1000, 3)
+    line = json.dumps(row, ensure_ascii=False) + "\n"
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8", newline="\n", buffering=1) as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:                           # the folder is there on every run but the first
+            fh = open(path, "a", encoding="utf-8", newline="\n", buffering=1)
+        except FileNotFoundError:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(path, "a", encoding="utf-8", newline="\n", buffering=1)
+        with fh:
+            fh.write(line)
     except OSError:
         pass
 
@@ -788,27 +812,28 @@ def event_row(mode: str, event) -> dict:
 
 def run(raw: str, mode: str) -> dict:
     """Log the event first, then decide. Anything it cannot read leaves host permissions in charge."""
+    begin_run()
     try:
         event = json.loads(raw)
     except ValueError:
-        write_log({"mode": mode, "event": "unparseable", "decision": "default"})
+        write_log({"mode": mode, "event": "unparseable", "decision": "default"}, timed=True)
         log("unparseable input; cannot verify, default permissions apply")
         return {}
     write_log(event_row(mode, event))
     off = switched_off()
     if off:
-        write_log({"mode": mode, "decision": "off", "why": off})
+        write_log({"mode": mode, "decision": "off", "why": off}, timed=True)
         log(f"switched off ({off}); default permissions apply")
         return {}
     try:
         output = handle(event, mode)
     except Exception as exc:
         # It cannot read this event, so it cannot verify anything: never a wall.
-        write_log({"mode": mode, "decision": "default", "error": type(exc).__name__})
+        write_log({"mode": mode, "decision": "default", "error": type(exc).__name__}, timed=True)
         log(f"{type(exc).__name__}; cannot verify, default permissions apply")
         return {}
     decision = output.get("permissionDecision") or ("note" if output.get("additionalContext") else "default")
-    write_log({"mode": mode, "decision": decision})
+    write_log({"mode": mode, "decision": decision}, timed=True)
     return output
 
 

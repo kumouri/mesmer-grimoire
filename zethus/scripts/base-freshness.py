@@ -793,9 +793,10 @@ def main(argv: list[str] | None = None) -> int:
         code = _run(args, log)
     except Exception:
         log("base-freshness: unexpected error\n" + traceback.format_exc().rstrip())
+        log.exit("base-freshness", "crash")
         log.close()
         raise
-    log(f"base-freshness: exit {code}")
+    log.exit("base-freshness", code)
     log.close()
     return code
 
@@ -805,15 +806,17 @@ def _run(args, log: RunLog) -> int:
     gated = not (args.merge_base_only or args.base_for or args.as_is)
     mode = ("--base-for" if args.base_for else "--merge-base-only" if args.merge_base_only
             else "--as-is" if args.as_is else "gate")
-    log(f"base-freshness: start mode={mode} remote={args.remote} fetch={fetched} "
-        f"base={args.base or '-'} max-behind={args.max_behind if args.max_behind is not None else '-'}")
+    log.start("base-freshness", Path(args.repo) if args.repo else None, mode=mode,
+              remote=args.remote, fetch=fetched, base=args.base or "-",
+              **{"max-behind": args.max_behind if args.max_behind is not None else "-"})
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, path = load_config(repo, args.config)
         log(f"  config: {rel(path, repo) if path else 'none (repository evidence only)'}")
         branch_model(config)                        # a bad config is a usage error, fetch or not
         if fetched:
-            proc = git(repo, "fetch", "--quiet", args.remote)
+            with log.step("fetch"):
+                proc = git(repo, "fetch", "--quiet", args.remote)
             if proc is None or proc.returncode != 0:
                 detail = _fetch_failure(proc)
                 log(f"  fetch {args.remote} failed: {detail}")

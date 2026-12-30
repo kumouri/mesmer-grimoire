@@ -44,6 +44,12 @@ names a file other clones don't have. The folder is a git repo of its own, with 
 so on first write if it isn't yet), and the record and its index row are committed there. Unset,
 nothing changes.
 
+**The run log.** ``~/.copilot/zethus/logs/new-adr.log`` unless ``$ZETHUS_NEW_ADR_LOG`` names
+another (``off`` turns it off): the common start line (``_common.RunLog.start``), the id, the
+identity resolution's steps and source (never its values), each step's milliseconds (identity, the
+write, the capture candidate, the local docs commit), and ``exit <code> in <seconds>s``. Before
+``docs/check-cost.md`` Phase 0 these lines went to ``identity.log``; ``check-cost.py`` reads both.
+
 Exit codes: 0 created · 2 usage error (bad date, empty title, file already exists, nobody to name
 as the decider, a local docs folder git doesn't ignore or that is outside the repo).
 """
@@ -56,10 +62,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     UsageError, DocsRoot, cfg, check_date, commit_local, docs_root, ensure_local_repo, fill,
-    find_repo_root, load_config, read_template, rel, require_ignored, slugify, today, where_line,
-    write_new,
+    find_repo_root, load_config, read_template, rel, require_ignored, run_log_path, slugify, today,
+    where_line, write_new,
 )
-from _identity import AGENT, RunLog, log_path, require  # noqa: E402
+from _identity import AGENT, RunLog, require  # noqa: E402
+
+LOG_ENV = "ZETHUS_NEW_ADR_LOG"
+LOG_NAME = "new-adr.log"
 
 STATUSES = ("Proposed", "Accepted", "Rejected", "Deprecated", "Superseded")
 INDEX_HEADER = (
@@ -138,7 +147,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
     args = p.parse_args(argv)
-    log = RunLog(log_path())
+    log = RunLog(run_log_path(None, LOG_ENV, LOG_NAME))
+    log.start("new-adr", Path(args.repo) if args.repo else None, status=args.status,
+              deciders="given" if args.deciders is not None else "resolved",
+              index="no" if args.no_index else "yes")
+    code = 2
+    try:
+        code = _main(args, log)
+        return code
+    finally:
+        log.exit("new-adr", code)
+        log.close()
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)
@@ -155,33 +177,42 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_index:
             require_ignored(where, adr_dir / "README.md")
         log(f"new-adr: {adr_id}{' (local, not tracked)' if where.local else ''}")
-        deciders, source = require(args.deciders, "who decided", repo, config=args.config, log=log)
-        write_new(path, fill(template, {
-            "id": adr_id, "title": title, "date": date, "status": args.status,
-            "deciders": deciders, "recordedBy": AGENT,
-            "questionClass": (args.question_class or "").strip() or "—",
-            "chosenOption": (args.option or "").strip() or "—",
-        }))
-        log(f"new-adr: wrote {where_line(where, path)}")
-        if not args.no_index:
-            append_index(adr_dir / "README.md", adr_id, title, args.status, date)
-        _record_capture_candidate(repo, adr_id, capture_pointer(where, repo, path), spec=args.spec, question_class=args.question_class,
-                                  option=args.option, config_key=args.config_key,
-                                  config_value=args.config_value)
+        with log.step("identity"):
+            deciders, source = require(args.deciders, "who decided", repo, config=args.config,
+                                       log=log)
+        log(f"  identity: from {source}")
+        with log.step("write"):
+            write_new(path, fill(template, {
+                "id": adr_id, "title": title, "date": date, "status": args.status,
+                "deciders": deciders, "recordedBy": AGENT,
+                "questionClass": (args.question_class or "").strip() or "—",
+                "chosenOption": (args.option or "").strip() or "—",
+            }))
+            log(f"new-adr: wrote {where_line(where, path)}")
+            if not args.no_index:
+                append_index(adr_dir / "README.md", adr_id, title, args.status, date)
+        with log.step("capture candidate"):
+            _record_capture_candidate(repo, adr_id, capture_pointer(where, repo, path),
+                                      spec=args.spec, question_class=args.question_class,
+                                      option=args.option, config_key=args.config_key,
+                                      config_value=args.config_value)
         print(f"created {where_line(where, path)}")
         print(f"deciders: {deciders} ({source})")
         if not args.no_index:
             print(f"indexed in {where_line(where, adr_dir / 'README.md')}")
         written = [path] + ([] if args.no_index else [adr_dir / "README.md"])
-        for line in local_history(where, written, f"adr: {adr_id} ({args.status}), by new-adr", log):
+        lines: list[str] = []
+        if where.local:
+            with log.step("local docs commit"):
+                lines = local_history(where, written, f"adr: {adr_id} ({args.status}), by new-adr",
+                                      log)
+        for line in lines:
             print(line)
         return 0
     except UsageError as exc:
         log(f"new-adr: usage error: {exc}")
         print(f"new-adr: {exc}", file=sys.stderr)
         return 2
-    finally:
-        log.close()
 
 
 if __name__ == "__main__":
