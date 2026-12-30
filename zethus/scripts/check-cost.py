@@ -114,6 +114,7 @@ class Row:
     raw_lines: int = 0
     exact_ms: float = 0.0          # summed from exit lines or ms fields
     approx_s: float = 0.0          # summed from whole-second first-to-last spans
+    approx_runs: int = 0           # runs timed that way (an exact 0.000s run is still exact)
     timed: int = 0                 # runs with any duration
     catches: int = 0
     catch_label: str = ""
@@ -128,7 +129,7 @@ class Row:
 
     @property
     def approximate(self) -> bool:
-        return self.approx_s > 0 or (self.timed and self.exact_ms == 0)
+        return self.approx_runs > 0
 
 
 def _stamp(text: str) -> _dt.datetime:
@@ -178,6 +179,7 @@ def _duration(row: Row, run: Run, exit_secs: str | None, started: bool) -> None:
     elif started:
         span = (_stamp(run.last) - _stamp(run.first)).total_seconds()
         row.approx_s += span
+        row.approx_runs += 1
         row.timed += 1
 
 

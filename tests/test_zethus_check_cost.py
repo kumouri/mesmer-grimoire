@@ -409,6 +409,22 @@ class OldFormatFixture:
                                      "decision": decision}) + "\n")
 
 
+class ExactZeroIsExact(unittest.TestCase):
+    """A run timed at 0.000s (a fast machine) is an exact zero, not a whole-second guess."""
+
+    def test_a_zero_duration_run_is_not_approximate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "overseer-gate.log"
+            run = "[20261230T120000.000-1]"
+            log.write_text(f"2026-12-30T12:00:00.000 {run} overseer-gate: start mode=x head=-\n"
+                           f"2026-12-30T12:00:00.000 {run} overseer-gate: exit 0 in 0.000s\n",
+                           encoding="utf-8")
+            cc = load_check_cost()
+            row = next(r for r in cc.measure(Path(tmp))[0] if r.check == "overseer-gate")
+            self.assertEqual((row.runs, row.total_min, row.approximate), (1, 0.0, False))
+            self.assertEqual(cc.cells(row)[2], "0.000")
+
+
 class CheckCostReproducesTableA(unittest.TestCase):
 
     @classmethod
