@@ -47,7 +47,9 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _common import CONFIG_ENV, RunLog, UsageError, rel, user_home  # noqa: F401 (RunLog re-exported)
+from _common import (  # noqa: F401 (RunLog re-exported)
+    CONFIG_ENV, RunLog, UsageError, personal_config_candidates, rel, user_home,
+)
 
 LOG_ENV = "ZETHUS_IDENTITY_LOG"
 FORGE_ENV = "ZETHUS_IDENTITY_FORGE"
@@ -108,24 +110,9 @@ def log_path(explicit: str | None = None) -> Path | None:
 
 
 def identity_config_candidates(repo: Path, explicit: str | None = None) -> list[Path]:
-    """Every config that may hold ``identity``, most personal first (see the module docstring)."""
-    paths: list[Path] = []
-    if explicit:
-        paths.append(Path(explicit) if Path(explicit).is_absolute() else repo / explicit)
-    env = os.environ.get(CONFIG_ENV, "").strip()
-    if env:
-        paths.append(Path(env) if Path(env).is_absolute() else repo / env)
-    paths += [repo / ".copilot" / "zethus.config.json",
-              user_home() / "config.json",
-              repo / ".github" / "zethus.config.json",
-              repo / ".claude" / "amphion.config.json"]
-    seen, unique = set(), []
-    for path in paths:
-        key = str(path.resolve()) if path.exists() else str(path)
-        if key not in seen:
-            seen.add(key)
-            unique.append(path)
-    return unique
+    """Every config that may hold ``identity``, most personal first (see the module docstring).
+    The order is ``_common.personal_config_candidates``, shared with ``docs.localDir``."""
+    return personal_config_candidates(repo, explicit)
 
 
 def _text(value) -> str:

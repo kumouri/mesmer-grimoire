@@ -272,7 +272,7 @@ phase logs what it builds, in the script's run log.
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
 | 0, in review (PR #102) | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
-| 1 | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
+| 1, in review (PR #103) | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
 | 2 | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
 | 3 | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
 
@@ -297,6 +297,25 @@ that path when asked, or start the session with `--add-dir` naming the main chec
 - **Phase 0.** `docs-location.py` reads the key with a small reader of its own: `identity`'s
   candidate order, plus the main checkout's untracked config in a linked worktree. The shared
   resolver, `docs_root()`, is Phase 1's, and Phase 1 replaces that reader with it.
+- **Phase 1.** That reader is gone: `docs-location.py` asks `docs_root()`, and a value outside the
+  repo is now its usage error (exit 2) rather than a line in the report.
+- **Phase 1.** The most-personal-first order moved into `_common.py` as
+  `personal_config_candidates()`, which takes the main checkout as an option.
+  `_identity.identity_config_candidates` now calls it without that option, so `identity` keeps
+  its order and never reads the main checkout's config. One copy of the order, as Design asks.
+- **Phase 1.** A value naming the repo root itself (`.`, or `docs/..`) is refused too: a folder
+  that is the whole repo can't be excluded from it.
+- **Phase 1.** `--local-leaks` matches an id on its own only when it has a hyphen. A one-word slug
+  such as `retry` is ordinary prose, and matching it would fail most branches, so only `retry.md` or
+  the folder's path names that spec. An ADR's date-keyed id always has a hyphen. The ADR index,
+  `README.md`, is never a needle. The folder's path is not matched where it only begins a longer
+  name, so `.copilot/zethus.config.json` is not a leak of `.copilot/zethus`.
+- **Phase 1.** `--body-file` is accepted only with `--local-leaks BASE`, since both scan for the same
+  names.
+- **Phase 1.** From a linked worktree, a local doc's pointers resolve against the main checkout,
+  where the folder is, and its findings are shown as `main checkout <path>`.
+- **Phase 1.** Where git can't say which files it ignores (no git, not a work tree), the
+  ignored-target rule is skipped and the summary says so in one line, rather than passing silently.
 - **Phase 0.** The tracked lines it lists come from `git grep` for `<spec.dir>/` and `<adr.dir>/`.
   That is an upper bound on what `--local-leaks` will flag, since that check reads only the lines a
   branch adds and looks for the names of docs that are actually local.

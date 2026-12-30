@@ -126,8 +126,9 @@ branch with every local gate green. The branch is pushed as a backup, but no PR 
 draft, until you say so; every backup push also requires its own approval. The spec marks those phases *on branch* or *committed*, never *in review*.
 See [the next phase can start with no PR open](docs/phase-advance-without-pr.md) and
 [Branch models](#branch-models). Keeping specs and ADRs out of the repository altogether, on such a
-repo, is being built in phases: [keep specs and ADRs local](docs/local-docs.md). So far only its
-report, [`docs-location.py`](scripts/docs-location.py), exists, and nothing reads `docs.localDir` yet.
+repo, is being built in phases: [keep specs and ADRs local](docs/local-docs.md). So far it has its
+report, [`docs-location.py`](scripts/docs-location.py), and the pointer guards in
+`docs-pointer-check.py`. The scripts that write and read specs and ADRs don't use the folder yet.
 
 Each branch has a base of its own. `branchModel.base` is the default, the integration branch, and
 `branchModel.bases` maps a branch name or glob to another base, so a long-term-branch workflow
@@ -259,8 +260,8 @@ the example, which is in [`zethus-conduct`](skills/zethus-conduct/SKILL.md#sign-
 | [`scripts/new-adr.py`](scripts/new-adr.py) | `.github/zethus/scripts/` | Creates `docs/adr/YYYY-MM-DD-slug.md` and adds its row to the ADR index. Ids are keyed by date, so parallel branches never collide. *Deciders* is the person `identity.py` resolves unless `--deciders` names someone else; with no one to name, or a placeholder, it writes nothing and exits 2. Optional `--question-class`, `--option`, `--spec`, `--config-key` and `--config-value` record which question the ADR answered, with what, in which spec or ticket, and which config key it maps to; with Mnemosyne installed they let the same answer in three ADRs across two specs surface as one "promote to standard?" question ([how](../mnemosyne/README.md#standards-the-same-answer-in-different-work)). |
 | [`scripts/new-spec.py`](scripts/new-spec.py) | `.github/zethus/scripts/` | `new-spec.py full\|minimum "Title"` creates `docs/specs/<slug>.md` as `DRAFT`, with *Owner* and *Requested by* resolved the same way (`--owner`, `--requester` to name others). |
 | [`scripts/identity.py`](scripts/identity.py) | `.github/zethus/scripts/` | Says who Zethus works for: config `identity.*` (most personal config first), then `git config user.name`, then `gh api user`, tried only when the others gave nothing. Logs each step and the winning source, never the values, to `~/.copilot/zethus/logs/identity.log`. `--save --name` stores the answer the person gave. [`scripts/_identity.py`](scripts/_identity.py) is the resolver the other scripts and the hook share. Exit codes: `0` resolved or saved · `1` not resolved, ask the person · `2` usage error. |
-| [`scripts/docs-pointer-check.py`](scripts/docs-pointer-check.py) | `.github/zethus/scripts/` | Fails on relative Markdown links that don't resolve, including case mismatches that only break on Linux. With `--sync-base`, it also lists docs whose described code changed (report-only). |
-| [`scripts/docs-location.py`](scripts/docs-location.py) | `.github/zethus/scripts/` | Report only, and it writes nothing: where `docs.localDir` would put specs and ADRs ([keep them local](docs/local-docs.md)). It covers this checkout and, in a linked worktree, the main checkout; which config set the value (read most personal first, like `identity`) and which it overrode; whether git ignores the folder, and by which exclude line; whether the folder is a git repo of its own; and every tracked line that names a spec or ADR path today. A value that is absolute or climbs out of the repo is reported as refused. Logs to `~/.copilot/zethus/logs/docs-location.log`. Exit codes: `0` report · `2` usage error. |
+| [`scripts/docs-pointer-check.py`](scripts/docs-pointer-check.py) | `.github/zethus/scripts/` | Fails on relative Markdown links that don't resolve, including case mismatches that only break on Linux, and on a link from a doc git tracks or will track to a file git ignores, which exists only on this machine. With `docs.localDir` set it also walks that folder, so the local docs' own links are checked. `--local-leaks <base>` fails when the branch's added lines, its commit messages or, with `--body-file`, a PR body name a local doc ([keep them local](docs/local-docs.md)). With `--sync-base`, it also lists docs whose described code changed (report-only). |
+| [`scripts/docs-location.py`](scripts/docs-location.py) | `.github/zethus/scripts/` | Report only, and it writes nothing: where `docs.localDir` puts specs and ADRs ([keep them local](docs/local-docs.md)), through the resolver every reader shares (`docs_root()` in [`_common.py`](scripts/_common.py)). It covers this checkout and, in a linked worktree, the main checkout; which config set the value (read most personal first, like `identity`) and which it overrode; whether git ignores the folder, and by which exclude line; whether the folder is a git repo of its own; and every tracked line that names a spec or ADR path today. Logs to `~/.copilot/zethus/logs/docs-location.log`. Exit codes: `0` report · `2` usage error, including a value that is absolute or climbs out of the repo. |
 | [`zethus.config.example.json`](zethus.config.example.json) | `.github/zethus.config.json` | Project facts: integration branch, gate commands, spec and ADR dirs, the doc-to-code map, the AI co-author trailer and commit signature. Its `identity` block stays empty: a shared file doesn't name one person. |
 | [`plugin.json`](plugin.json), [`com.github.copilot/hooks/`](com.github.copilot/hooks/session_start.py) | — | The [plugin](#install-the-plugin-default): its manifest, the `sessionStart` hook that injects the working agreement and says where the scripts and templates are (and the plugin version) and who the session works for, and the [`agentStop` / `userPromptSubmitted` stop guard](docs/never-stop-silently.md#enforcement-the-stop-guard-hook) that refuses a turn ending at a progress point or on a job the agent could do itself. The guard logs each decision, with the rule that made it and the closing lines it read, to `~/.copilot/zethus/logs/stop-guard.log` (`ZETHUS_STOP_GUARD_LOG` moves it; `off` turns it off). Last, the [outbound approval guard](docs/outbound-approval.md) (`preToolUse`, `postToolUse` and `userPromptSubmitted`): it holds each push, force push, PR creation and rebase until a question-tool or chat answer it can read approves that exact call, never holds a plain merge from the base, and lets a call through for the agent's chat approval where it can read no answer at all. It logs every event to `~/.copilot/zethus/logs/approval-guard.log` (`ZETHUS_APPROVAL_GUARD_LOG` moves it; `off` turns it off); `ZETHUS_APPROVAL_GUARD=off`, or an empty `~/.copilot/zethus/approval-guard.off`, turns the guard off. |
 | [`agents/`](agents/zethus.agent.md), [`hooks/hooks.json`](hooks/hooks.json) | — | Generated copies of the agent and the hook registration at the plugin root, for IntelliJ ([why](#one-plugin-two-layouts)). |
@@ -556,11 +557,13 @@ Notes:
 
 #### Config for user-level use
 
-The scripts take the first config they find. `--config` beats all of them. `identity` is the one
-exception: `identity.py` reads it from every file, most personal first (`--config`,
-`$ZETHUS_CONFIG`, `.copilot/zethus.config.json`, `~/.copilot/zethus/config.json`, then
-`.github/zethus.config.json` and `.claude/amphion.config.json`), so a team's committed config
-never hides your own name.
+The scripts take the first config they find. `--config` beats all of them. Two keys are the
+exception, `identity` and `docs.localDir`. Each is read from every file, most personal first
+(`--config`, `$ZETHUS_CONFIG`, `.copilot/zethus.config.json`, `~/.copilot/zethus/config.json`, then
+`.github/zethus.config.json` and `.claude/amphion.config.json`), so a team's committed config never
+hides your own name, or your choice to [keep specs and ADRs local](docs/local-docs.md). In a
+linked worktree, `docs.localDir` alone is also read from the main checkout's untracked
+`.copilot/zethus.config.json`, right after the worktree's own.
 
 | # | Location | Use it for |
 |---|---|---|
