@@ -1,12 +1,13 @@
 # Keep specs and ADRs local: `docs.localDir`
 
-**Status:** DRAFT (every question answered, not signed off) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-29 · **Related:**
+**Status:** DRAFT (every question answered, not signed off; build under way, see [Phases](#phases)) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-29 · **Related:**
 [`phase-advance-without-pr.md`](phase-advance-without-pr.md), [`phase-advance-on-push.md`](phase-advance-on-push.md),
 [the config chain](../README.md#config-for-user-level-use), [`identity-of-the-person.md`](identity-of-the-person.md)
 
 **Requested by:** Ceryce Armstrong · **Signed off:** not yet · **Written by:** Claude Code (AI agent)
 
-> Spec only. Nothing here is built. Every fact below is cited at commit `b04960d` (the tip of
+> The build is under way, one PR per phase: [Phases](#phases) says which are in review, and
+> [As built](#as-built) lists each deviation. Every fact below is cited at commit `b04960d` (the tip of
 > `develop` when this was written). Where local docs live, and all ten
 > [open questions](#open-questions), are decided: Ceryce's rulings, 2026-12-29, are under
 > [Decisions](#decisions). The spec is still `DRAFT` because it is not signed off, and sign-off is
@@ -270,12 +271,37 @@ phase logs what it builds, in the script's run log.
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0 | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
+| 0, in review (PR #102) | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
 | 1 | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
 | 2 | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
 | 3 | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
+
+### Phase 0 probe: do the agent's tools reach the main checkout's folder?
+
+From a linked worktree, can the agent's `read` and `edit` tools open and change a file in the main
+checkout's `docs.localDir` folder without a prompt? [Question 2](#decisions) depends on the answer.
+
+| Surface | Result | Evidence |
+|---|---|---|
+| The surfaces Ceryce uses | **Passed:** the tools reach the folder | Ceryce's word, 2026-12-29: she had tested it before this build. Question 2's ruling, the main checkout's folder, stands |
+| Copilot CLI 1.0.129 on Windows, on the machine that ran this build | Reached it only where the path was already allowed. That means under the system temp folder (read and edit, no prompt), or with `--add-dir <main checkout>` (edit, no prompt). Elsewhere, with every tool allowed and no path allowed, the read was refused for want of an interactive answer. In an interactive session that refusal is a permission prompt, which was not run here. A worktree nested inside the main checkout behaved the same way | A scratch repo with the folder excluded, `copilot -p … --allow-all-tools --deny-tool shell`, six runs on 2026-12-29 |
+
+The design is unchanged: a linked worktree uses the main checkout's folder. On the CLI, approve
+that path when asked, or start the session with `--add-dir` naming the main checkout.
+
+### As built
+
+- **Phase 0.** The probe is recorded on Ceryce's word, with the CLI measurement beside it (above).
+- **Phase 0.** `docs-location.py` reads the key with a small reader of its own: `identity`'s
+  candidate order, plus the main checkout's untracked config in a linked worktree. The shared
+  resolver, `docs_root()`, is Phase 1's, and Phase 1 replaces that reader with it.
+- **Phase 0.** The tracked lines it lists come from `git grep` for `<spec.dir>/` and `<adr.dir>/`.
+  That is an upper bound on what `--local-leaks` will flag, since that check reads only the lines a
+  branch adds and looks for the names of docs that are actually local.
+- **Every phase.** The spec is not signed off. The build started on Ceryce's standing rule that a
+  spec whose questions are all ruled starts its build once it merges, so the status stays `DRAFT`.
 
 ## Pre-existing gate failures
 
