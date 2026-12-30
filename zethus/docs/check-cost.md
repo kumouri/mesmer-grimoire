@@ -21,8 +21,9 @@ fixes specced (2026-12-30). This spec covers five things:
 
 1. A result cache for `baseline-gates.py survey`, and why the same commit was surveyed more than
    once.
-2. `session-review.py`: why a scan of 31 sessions failed twice, why the reason wasn't seen, and
-   time per stage (agent time and waiting time) in its report.
+2. `session-review.py`: why a scan of 31 sessions failed twice, why the reason wasn't seen, why a
+   later full run couldn't read the newest sessions, and time per stage (agent time and waiting
+   time) in its report.
 3. Duration and identifier logging for every check and guard, cheap enough to leave on.
 4. Why `new-adr` shows 2,888 writes against `new-spec`'s 25, and whether ADR writing is slow.
 5. How to re-measure, so the same measurement run after the fix shows the change.
@@ -60,6 +61,43 @@ The run's own suggestions, which this spec takes up:
 - **approval_guard:** can't be ranked without durations, and weakening its checks would risk
   losing approval protection. So it gets measured, not changed.
 
+**A second measurement: a full session-review run on a real install, 2026-12-30.** Ceryce got
+`session-review` to finish over 378 sessions. Its report, by the report's own fixed names:
+
+| Sessions | Count |
+|---|---|
+| Read | 234 |
+| Partly read | 33 |
+| Could not read | 108 |
+| No exchanges | 3 |
+
+The *could not read* sessions are overwhelmingly the **newest**, Sessions 146 to 378. A long run
+from 115 to 369 was read with a format that was not checked on a real session. So the reader is
+failing on the current transcript format, and every count below leans toward old sessions (F26).
+
+| Turns | Count | | Actions | Count |
+|---|---|---|---|---|
+| Ended with a reply | 2,055 | | Shell | 43,376 |
+| Interrupted | 189 | | File read | 32,122 |
+| No reply | 830 | | File edit | 12,007 |
+| Ended mid-turn | 100 | | Search | 11,452 |
+| | | | Web | 111 |
+| | | | Other | 10,612 |
+
+| Failure pattern | Count |
+|---|---|
+| Retried straight after its own error | 1,771 |
+| Turn ended with no reply | 830 |
+| Same failure in more than one session | 474 |
+| Long stall | 384 |
+| Files edited, nothing run after | 326 |
+| Command failed at the parser | 232 |
+
+Each pattern count is a lower bound, since 141 sessions were unread or only partly read. The
+commonest pattern, a retry straight after the agent's own error, is the churn Ceryce's reason for
+[question 5](#decisions) describes, though the report counts it across all tools and doesn't split
+out edits.
+
 The headline numbers this spec must move are in [Before and after](#before-and-after).
 
 ## What is true today
@@ -91,12 +129,14 @@ The headline numbers this spec must move are in [Before and after](#before-and-a
 | F23 | `base-freshness` already logs its start, config, fetch result, verdict and exit, one flushed line each | `zethus/scripts/base-freshness.py:791-857` | read |
 | F24 | The agent file has 167 characters left under its 28,000 budget (the plugin copy, 189) | `scripts/check_zethus_agent_budget.py`, run 2026-12-30 | ran it |
 | F25 | Open PRs #105 and #106 (local docs, Phases 2 and 3) change `new-adr.py`, `new-spec.py`, `baseline-gates.py` and `run-local-gates.py`. #106 adds a commit, in the local docs repo, to every `new-adr` write | `git diff origin/develop...origin/feature/zethus-local-docs-phase3 --stat` | read |
+| F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest, and read a long run of recent ones with a format not checked on a real session. The stores' formats were last checked in November 2026 | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*) | measured, 2026-12-30 |
 
 **What this research did not cover.** The measured install's logs: they are not in this repo, and
 this spec quotes only the measurement's numbers. Whether the Copilot CLI gives an agent's shell
 command its session id in the environment (Phase 0 probes it). How the measurement counted
 `approval_guard` and `new-adr` runs, as lines or as runs (F8, F10). The re-measure counts them
-both ways.
+both ways. Which store and host version the second measurement's unread sessions came from: the
+report doesn't say, and Phase 1 finds out (F26).
 
 ## Assumptions checked
 
@@ -223,6 +263,20 @@ tell which one it was. The run log below records it from now on.
   written. No title, handle, path or session text ever goes in. The guarantee changes from "writes
   one file" to one report plus this checked log, recorded as an
   [amendment to `session-review-guarantee.md`](session-review-guarantee.md#amendment-2026-12-30-one-report-plus-a-checked-run-log).
+
+**The reader fails on the current transcript format (F26).** A report that leaves out most recent
+sessions measures the past, and nothing on it says so loudly enough. It is fixed in Phase 1,
+with the limit and the hidden refusal:
+
+- **Support the current format, checked on a real session.** Phase 1 first finds which store and
+  host version the unread sessions come from, without opening their contents. It then checks the adapter against a fixture from a throwaway session on that version, running an
+  invented task, the way the November check was made (`session-review-guarantee.md`, *Where
+  sessions live*). No session from real use is read. The fixture joins the canary test, and the
+  store's row in that table gets the new version.
+- **The unread share goes first.** The report's first line, in fixed text, gives sessions read,
+  partly read, could not read and no exchanges, out of the total, with the share unread or partly
+  read as a percentage. A second fixed line says when the unread sessions are mostly the newest,
+  so a skew toward old sessions is never silent. The counts below those lines stay as they are.
 
 **Time per stage, for Table B.** Stages are inferred from the scripts run, with no marker step
 ([question 3](#decisions)). The report gains one fixed
@@ -361,7 +415,7 @@ merge them in first (F25).
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
 | 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to `run-local-gates`, `docs-pointer-check`, `gate-remediation-check`, `overseer-gate`, `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
-| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment | A refusal is seen where it was lost. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
+| 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4 | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
@@ -406,6 +460,8 @@ None needed.
 | 1 | A scan over the limit prints `refused (R1)` on stdout and on stderr, and logs it | unit | A refusal is never lost |
 | 1 | An injected exception in a scan prints `R7` with its type and line, and never its message | unit | The guarantee holds while the error gets a place |
 | 1 | Every session-review log line passes the vocabulary check; a line built with a title in it is refused | unit | The log can't become a second copy of a session |
+| 1 | A fixture from a throwaway session on the current host version is read, not *could not read*, and its canary markers reach no output | unit | F26's format gap is closed without weakening the guarantee |
+| 1 | A scan where some sessions can't be read puts the read, partly read, could not read and no exchanges counts and the unread share on the report's first line, and the skew line when the unread ones are the newest | unit | An unread share is never silent |
 | 2 | Fixture sessions give the expected agent and waiting minutes per stage; a session with no Zethus script shows *no stage seen* | unit | Table B is measurable, and an unknown is never a zero |
 | 3 | Same key: the second survey is a hit, runs no gate (a gate that writes a sentinel file proves it) and prints `CACHED` | unit | A hit is a hit, and is labelled |
 | 3 | Changing the commit, an untracked file, a gate's argv, the config bytes or a tool's mtime each makes a miss, and the log names the part that differed | unit | The key catches what the measurement said a commit-only key would miss |
@@ -462,7 +518,12 @@ millisecond stamps are the ones written after Phase 0.
 4. **Table B:** `session-review.py list`, then
    `session-review.py scan --select all --max-sessions <n>`, with `<n>` at least the listed count.
    The report's *Time by stage* section is Table B. If the scan refuses, its code is on stdout and
-   in `session-review.log`.
+   in `session-review.log`. The same scan re-reports the second measurement's counts, each from the
+   report's own line, so they compare one for one: sessions read, partly read, could not read and
+   no exchanges; turns by how they ended; actions by category; and the six failure patterns that
+   measurement counted. Read them beside the unread share on the report's first line. A pattern
+   count rises when more sessions are read, so compare the counts per session read as well as the
+   totals.
 5. **The overhead.** `check-cost.py --overhead` re-runs Phase 0's benchmark and prints the
    per-hook and per-script cost of logging, against the 2 ms budget.
 
@@ -482,6 +543,8 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 | Table B cells measured | 0 of 18 | 18, where the session store has timestamps |
 | `session-review` refusal reasons that reach the caller | 0 of 2 | every one, with a code, on stdout and in the log |
 | Edits on an ADR file after `new-adr` writes it, and how many failed, were retried or overwrote the file | not measured | 0 for every ADR written with `--body-file` |
+| Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the newest | the newest read; the unread share on the report's first line |
+| Failure patterns, from the same scan | retried after its own error 1,771; turn ended with no reply 830; same failure in more than one session 474; long stall 384; files edited, nothing run after 326; command failed at the parser 232 (lower bounds) | re-reported by the same scan, in total and per session read |
 
 ## Out of scope
 
@@ -628,8 +691,8 @@ None describe this yet: this is the spec. The Zethus README gains one line point
 which reopens its option B for Stage 0's survey only.
 [`session-review-guarantee.md`](session-review-guarantee.md) gains an amendment recording question
 4's ruling, one report plus a checked run log. Each phase updates the docs its code changes: the
-script docstrings, the README's script table, `phase-minus-one.md`, layers 4 and 6 of
-`session-review-guarantee.md` in Phase 1, the spec skills and templates, the *Enforced where*
+script docstrings, the README's script table, `phase-minus-one.md`, layers 4 and 6 and the
+*Where sessions live* table of `session-review-guarantee.md` in Phase 1, the spec skills and templates, the *Enforced where*
 of `run-once-per-phase.md`'s addendum in Phase 3, and the `write-adr` skill and `new-adr.py`'s
 docstring in Phase 4.
 
