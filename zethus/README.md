@@ -113,7 +113,9 @@ runs once, last, on the exact tree that is pushed, docs included. The phase's te
 Stage 4. Implement exits once they're written and compiling, and the mutation check proves its
 restore with `git diff --quiet` instead of re-running them. The base is fetched at the two freshness
 checkpoints and when a new phase branch is cut, and nowhere else: the PR stage reuses the fetch the
-gates just made. See [run each check once per phase](docs/run-once-per-phase.md).
+gates just made. See [run each check once per phase](docs/run-once-per-phase.md). Measuring what
+each check costs, and the fixes that measurement called for, are specced in
+[what each check costs](docs/check-cost.md).
 
 The next phase starts once the previous one is pushed to its PR, not once it merges. Merging is
 the team's call, on the team's schedule, so a process that merges only when a whole feature is done
