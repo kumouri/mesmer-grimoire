@@ -11,6 +11,9 @@ state this, so this check does.
     python <kit root>/scripts/gate-remediation-check.py docs/specs/my-change.md
     python <kit root>/scripts/gate-remediation-check.py            # every live spec in spec.dir
 
+With ``docs.localDir`` set (``docs/local-docs.md``), "every live spec" means both places: the specs
+under the local folder and those still in the tracked ``spec.dir``, since readers read both.
+
 It fails (exit 1) when:
 
 * a spec has no ``## Gate remediation`` section (``None — …`` is a complete answer);
@@ -36,7 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gate_rulings as gr  # noqa: E402
-from _common import UsageError, cfg, find_repo_root, load_config, rel  # noqa: E402
+from _common import UsageError, cfg, docs_root, find_repo_root, load_config, rel  # noqa: E402
 
 
 def gate_names(repo: Path, config: dict) -> set[str] | None:
@@ -121,11 +124,14 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)
         files = [Path(s) if Path(s).is_absolute() else Path.cwd() / s for s in args.specs]
+        where = docs_root(repo, args.config)
         if not files:
-            folder = repo / cfg(config, "spec.dir", "docs/specs")
+            folders = [repo / cfg(config, "spec.dir", "docs/specs")]
+            if where.local:
+                folders.append(where.spec_dir(config))
             live = ("DRAFT", "SIGNED-OFF", "PARTIAL")   # a BUILT or MEMO spec has nothing left to decide
-            files = [f for f in sorted(folder.rglob("*.md")) if folder.is_dir()
-                     and gr.status_of(f.read_text(encoding="utf-8", errors="replace")).startswith(live)]
+            files = [f for folder in folders if folder.is_dir() for f in sorted(folder.rglob("*.md"))
+                     if gr.status_of(f.read_text(encoding="utf-8", errors="replace")).startswith(live)]
         if not files:
             print("gate-remediation-check: no specs found")
             return 0
@@ -135,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
             if not f.is_file():
                 raise UsageError(f"no such file: {f}")
             problems = check_spec(f.read_text(encoding="utf-8", errors="replace"), names)
-            label = rel(f.resolve(), repo)
+            label = where.show(f) if where.local else rel(f.resolve(), repo)
             if problems:
                 bad += 1
                 print(f"FAIL {label}")

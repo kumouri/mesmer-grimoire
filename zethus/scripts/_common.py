@@ -391,6 +391,52 @@ def ignored_paths(checkout: Path, paths: list[str]) -> set[str] | None:
     return {p for p in proc.stdout.split("\0") if p}
 
 
+def exclude_file(checkout: Path) -> Path:
+    """The clone's private exclude file, ``git rev-parse --git-path info/exclude``: the same file
+    for every worktree of a clone."""
+    proc = git(checkout, "rev-parse", "--git-path", "info/exclude")
+    if proc is None or proc.returncode != 0 or not proc.stdout.strip():
+        return checkout / ".git" / "info" / "exclude"
+    path = Path(proc.stdout.strip())
+    return path if path.is_absolute() else checkout / path
+
+
+def exclude_line(where: DocsRoot) -> str:
+    """The line that keeps the local docs folder out of git: anchored, directory-only."""
+    return f"/{where.value}/"
+
+
+def require_ignored(where: DocsRoot, target: Path) -> None:
+    """Refuse to write a local doc git would see. In committed mode there is nothing to check.
+
+    A path the folder holds is asked of git directly (``check-ignore``), not inferred from the
+    exclude file, so a ``.gitignore`` or a global excludes file counts too. Raises
+    :class:`UsageError` naming the exclude file and the line to add.
+    """
+    if not where.local:
+        return
+    try:
+        inside = Path(os.path.abspath(target)).relative_to(
+            Path(os.path.abspath(where.checkout))).as_posix()
+    except ValueError:
+        raise UsageError(f"{target.name} is outside the checkout that holds the local docs folder")
+    ignored = ignored_paths(where.checkout, [inside])
+    if ignored is None:
+        raise UsageError("git can't say whether the local docs folder is ignored, so nothing is "
+                         "written there: run this inside the repo's checkout")
+    if inside not in ignored:
+        raise UsageError(
+            f"{where.show(target)} would be seen by git: the local docs folder {where.value!r} is "
+            f"not ignored. Add the line {exclude_line(where)} to "
+            f"{rel(exclude_file(where.checkout), where.checkout)} (run docs-location.py --exclude, "
+            "which does that and nothing else), then re-run. Nothing written.")
+
+
+def where_line(where: DocsRoot, path: Path) -> str:
+    """How a writer names what it wrote: the path, and ``(local, not tracked)`` in local mode."""
+    return where.show(path) + (" (local, not tracked)" if where.local else "")
+
+
 HLA_HINT_RE = re.compile(r"high[- ]level architecture|^\s*(?:default stored-procedure disposition"
                          r"|auth strategy)\s*:", re.I | re.M)
 

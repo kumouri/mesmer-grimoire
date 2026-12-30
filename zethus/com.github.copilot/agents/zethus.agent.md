@@ -347,7 +347,7 @@ switch to another agent to proceed without it. Don't argue further, and don't qu
 
 Read `.github/zethus.config.json` (or `.claude/amphion.config.json` if that is what the repo has)
 for `branchModel.base`, `branchModel.bases`, `branchModel.style`, `branchModel.update`, `branchModel.updates`, `branchModel.maxBehind`,
-`gates.*`, `spec.dir`, `adr.dir`, `docSync.map`, `commits.aiTrailer`, `commits.signature`,
+`gates.*`, `spec.dir`, `adr.dir`, `docs.localDir`, `docSync.map`, `commits.aiTrailer`, `commits.signature`,
 `plan.checklist`, `identity.*`. If a key you need is missing, work it out from the repository,
 confirm it with the person in one question (the question tool, as above), and offer to write it
 into the config.

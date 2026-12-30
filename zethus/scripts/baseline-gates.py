@@ -29,7 +29,8 @@ The survey's record goes to ``zethus/baseline-gates.json`` under the worktree's 
 and untracked). When the branch has merged its base in since then (how Zethus brings a stale
 branch up to date), only the branch's own changes count: its first-parent commits and each merge's
 own resolutions, never the files the base brought in. It fails (exit 1) when Phase -1 touched a file no finding names, other than the
-spec directory and files named with ``--also``, or when a file whose findings are all layout rules
+spec directory and files named with ``--also`` (with ``docs.localDir`` set the spec is local, so
+the tracked spec directory is not exempt: ``docs/local-docs.md``), or when a file whose findings are all layout rules
 (line endings, trailing whitespace, tabs, a final newline, indentation) changed in more than
 whitespace. It lists each finding as changed or untouched, and adds that to the record. The gate
 run at Stage 6 is what proves them fixed.
@@ -59,7 +60,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (RunLog, UsageError, cfg, find_repo_root, git, load_config, rel,  # noqa: E402
+from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config, rel,  # noqa: E402
                      run_log_path)
 
 LOG_ENV = "ZETHUS_BASELINE_LOG"
@@ -377,17 +378,22 @@ def scope(args, log: RunLog) -> int:
         raise UsageError("the record names no surveyed commit; pass --since")
     findings = [Finding(**{k: v for k, v in f.items() if k in Finding.__dataclass_fields__})
                 for f in record.get("findings", [])]
-    spec_dir = str(cfg(config, "spec.dir", "docs/specs")).strip("/") + "/"
+    # Committed docs: the spec rides with the phase, so a change under spec.dir is in scope. With
+    # docs.localDir set the spec is in the excluded folder, and a tracked change under spec.dir is
+    # a file no finding names (docs/local-docs.md, F14).
+    local = docs_root(repo, args.config).local
+    spec_dir = "" if local else str(cfg(config, "spec.dir", "docs/specs")).strip("/") + "/"
     also = {re.sub(r"^\./", "", a.replace("\\", "/")) for a in (args.also or [])}
     log(f"  scope: since {since[:12]} (survey run {record.get('runId', '?')}), {len(findings)} "
-        f"finding(s), spec dir {spec_dir}, also {sorted(also) or '-'}")
+        f"finding(s), spec dir {spec_dir or '- (docs.localDir: specs are local)'}, also "
+        f"{sorted(also) or '-'}")
     changed = _changed_files(repo, since)
     named = {f.file for f in findings if f.file != NO_FILE}
     problems: list[str] = []
     for p in sorted(changed):
         if p in named:
             why = "named by a finding"
-        elif p.startswith(spec_dir):
+        elif spec_dir and p.startswith(spec_dir):
             why = "the spec directory"
         elif p in also:
             why = "named with --also"

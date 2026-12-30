@@ -14,6 +14,8 @@ applyTo: "**/*.md"
   leave a pointer behind.
 - **Every pointer must resolve.** Relative links must name files that exist, with exact case. Check
   with `python <kit root>/scripts/docs-pointer-check.py`.
+- **A tracked file never links to a local-only doc.** That covers a file git ignores, and any spec
+  or ADR under `docs.localDir`: it exists only on this machine. Say what the doc decided instead.
 - **No hand-maintained counts.** Don't type test totals, file counts or line counts into prose;
   they are wrong by the next commit. Say how to measure them instead.
 - **Spec status is one of** `DRAFT`, `SIGNED-OFF`, `PARTIAL(merged: …; in review: …)`, `BUILT`, or

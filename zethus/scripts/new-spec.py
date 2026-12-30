@@ -22,8 +22,15 @@ additive, never a rewrite.
 Config (optional; the first Zethus config found, see ``_common.py``): ``spec.dir`` (default ``docs/specs``),
 ``spec.templates.full`` / ``spec.templates.minimum`` (default this kit's templates).
 
+**Local docs.** With ``docs.localDir`` set (read most personal first, by ``_common.docs_root``),
+``spec.dir`` and ``--dir`` are relative to that git-excluded folder, not the repo root, and in a
+linked worktree the folder is the main checkout's (``docs/local-docs.md``). Before writing, git is
+asked whether it ignores the file: if not, nothing is written and it exits 2, naming the exclude
+file and the line to add (``docs-location.py --exclude`` adds it). The output then reads
+``created .copilot/zethus/docs/specs/<slug>.md (local, not tracked)``. Unset, nothing changes.
+
 Exit codes: 0 created · 2 usage error (bad kind or date, empty title, file already exists, nobody
-to name as the owner).
+to name as the owner, a local docs folder git doesn't ignore or that is outside the repo).
 """
 from __future__ import annotations
 
@@ -33,8 +40,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    UsageError, cfg, check_date, fill, find_repo_root, load_config, read_template, rel, slugify,
-    today, write_new,
+    UsageError, cfg, check_date, docs_root, fill, find_repo_root, load_config, read_template,
+    require_ignored, slugify, today, where_line, write_new,
 )
 from _identity import AGENT, RunLog, log_path, require  # noqa: E402
 
@@ -50,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--requester", help="who asked for it, as they write it (default: as --owner "
                                        "would resolve)")
     p.add_argument("--date", help="YYYY-MM-DD (default: today)")
-    p.add_argument("--dir", help="spec directory (default: spec.dir or docs/specs)")
+    p.add_argument("--dir", help="spec directory (default: spec.dir or docs/specs; relative to "
+                                 "docs.localDir when that is set)")
     p.add_argument("--template", help="template path (overrides the kind's default)")
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
@@ -61,13 +69,15 @@ def main(argv: list[str] | None = None) -> int:
         config, _ = load_config(repo, args.config)
         title = args.title.strip()
         date = check_date(args.date) if args.date else today()
-        spec_dir = repo / (args.dir or cfg(config, "spec.dir", "docs/specs"))
+        where = docs_root(repo, args.config, log)
+        spec_dir = where.spec_dir(config, args.dir)
         override = args.template or cfg(config, f"spec.templates.{args.kind}")
         template = read_template(KINDS[args.kind], override, repo)
         path = spec_dir / f"{slugify(title)}.md"
         if path.exists():
             raise UsageError(f"refusing to overwrite existing file: {path.name}")
-        log(f"new-spec: {rel(path, repo)} ({args.kind})")
+        require_ignored(where, path)
+        log(f"new-spec: {where_line(where, path)} ({args.kind})")
         owner, owner_from = require(args.owner, "who owns this spec", repo, config=args.config,
                                     log=log)
         if args.requester is None and args.owner is None:
@@ -79,8 +89,8 @@ def main(argv: list[str] | None = None) -> int:
             "title": title, "date": date, "owner": owner, "requester": requester,
             "writtenBy": AGENT, "signedOff": "not yet", "status": "DRAFT",
         }))
-        log(f"new-spec: wrote {rel(path, repo)}")
-        print(f"created {rel(path, repo)} ({args.kind}, DRAFT)")
+        log(f"new-spec: wrote {where_line(where, path)}")
+        print(f"created {where_line(where, path)} ({args.kind}, DRAFT)")
         print(f"owner: {owner} ({owner_from}); requested by: {requester} ({requester_from})")
         return 0
     except UsageError as exc:

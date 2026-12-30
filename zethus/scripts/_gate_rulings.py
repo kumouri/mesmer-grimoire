@@ -54,6 +54,7 @@ class Ruling:
     detail: str        # text after "other:" (or the raw cell when unreadable)
     approved: bool
     spec: str          # spec path as given
+    local: bool = False  # from a spec under docs.localDir, which no reviewer can open
 
     @property
     def waives(self) -> bool:
@@ -176,26 +177,39 @@ def parse_pre_existing(text: str) -> tuple[list[PreExisting], bool, bool]:
     return rows, True, first.lower().startswith("none")
 
 
-def active_rulings(repo: Path, spec_dir: str) -> dict[str, Ruling]:
+def active_rulings(repo: Path, spec_dir: str, local_dir: Path | None = None,
+                   show=None) -> dict[str, Ruling]:
     """Rulings from every signed-off (or partly built) spec, keyed by lower-cased gate name.
 
-    A waiver wins over a non-waiving ruling for the same gate only if it is approved; the first
-    approved ``push-red`` found is kept, else the last ruling seen.
+    ``local_dir`` is the spec folder under ``docs.localDir`` (``_common.docs_root``), read as well
+    as the tracked ``<repo>/<spec_dir>``: the union, so a committed spec's waiver still applies
+    after a repo switches to local docs (``docs/local-docs.md``, question 9). A ruling from there is
+    marked ``local`` and labelled with ``show(path)``. A waiver wins over a non-waiving ruling for
+    the same gate only if it is approved; the first approved ``push-red`` found is kept, else the
+    last ruling seen.
     """
     found: dict[str, Ruling] = {}
-    folder = repo / spec_dir
-    if not folder.is_dir():
-        return found
-    for path in sorted(folder.rglob("*.md")):
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+    folders = [(repo / spec_dir, False)]
+    if local_dir is not None:
+        folders.append((local_dir, True))
+    for folder, local in folders:
+        if not folder.is_dir():
             continue
-        if not status_of(text).startswith(ACTIVE_STATUSES):
-            continue
-        rows, _, _ = parse(text, path.relative_to(repo).as_posix())
-        for r in rows:
-            key = r.gate.lower()
-            if key not in found or (r.waives and not found[key].waives):
-                found[key] = r
+        for path in sorted(folder.rglob("*.md")):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if not status_of(text).startswith(ACTIVE_STATUSES):
+                continue
+            if local:
+                label = show(path) if show else path.as_posix()
+            else:
+                label = path.relative_to(repo).as_posix()
+            rows, _, _ = parse(text, label)
+            for r in rows:
+                r.local = local
+                key = r.gate.lower()
+                if key not in found or (r.waives and not found[key].waives):
+                    found[key] = r
     return found

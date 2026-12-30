@@ -6,9 +6,12 @@ One sentence: what this PR does.
 
 The problem, in two or three lines. Link the spec and the ticket.
 
-- **Spec:** path or link, and the phase this PR implements
+- **Spec:** path or link, and the phase this PR implements. With `docs.localDir` set, write "kept
+  locally" instead, never its path, name or id, and give its problem, the phase and its decisions
+  inline, under *Why* and *Decisions*
 - **Stacked on:** the earlier phase's PR this one targets and merges after, or "—"
-- **Decisions:** ADR ids this PR relies on or creates
+- **Decisions:** ADR ids this PR relies on or creates. With local docs: each decision as one sentence
+  and the options it beat, with no id
 - **Requested by:** the person who asked, as they write their name (`identity.py` resolves the person
   Zethus works for); never a placeholder, and never the agent
 
@@ -39,7 +42,8 @@ Any `ask` row: the ruling and the spec that records it. Delete otherwise.
 
 A gate that was red in this phase and fixed here although the plan put its remediation in a later
 phase: the gate, what the smallest fix was, and why (it would have blocked the push). Or a gate
-pushed red under a `push-red` ruling: the gate and the spec that records it. Delete if neither.
+pushed red under a `push-red` ruling: the gate and the spec that records it (with local docs, the
+ruling's full row instead). Delete if neither.
 
 ## What was not checked
 
