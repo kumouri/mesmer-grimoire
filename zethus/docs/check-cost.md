@@ -521,6 +521,53 @@ the three process rows can't show logging's share. What they do show is the hook
 `approval_guard`'s `pre` and `post`. Logging is not the cost there. Merging those hooks is still
 [out of scope](#out-of-scope).
 
+**Phase 4** (one-call ADRs; built straight after Phase 0, stacked on its PR):
+
+- **`new-adr --body-file <md>`**, or `-` for stdin, with `--source` and `--enforced-where`. The
+  record is the template's header, its rows filled from flags, then the body as given. The
+  template's note to the author ("Delete this note.") is dropped, since nobody edits the file to
+  delete it. CRLF and a BOM in the body are normalised to LF.
+- **Validation before any write**, in `body_problems()`. The checks are every `##` heading of the
+  template, in its order and once each; no text before the first heading; no empty section; no
+  line of the template's guidance left in a section; no table cell still `…`; exactly one
+  **Chosen** row in the section whose template holds **Chosen**; no `{{…}}` placeholder; and
+  `--source` and `--enforced-where` given and not stand-ins (`_identity.is_placeholder`). The
+  headings and guidance are read from the template in use, so an `adr.template` override is
+  checked against itself. Each problem has a fixed code (`PROBLEMS`). All of them are printed at
+  once, the run exits 2, and the log gets `new-adr: refused: <codes>`, with codes only and never
+  the body's text.
+- **Never a half-written file.** `place_new()` writes a temporary file beside the record, then
+  moves it into place only while the name is free: `os.rename` on Windows, which refuses an
+  existing target, and `os.link` elsewhere. The index and a superseded record are replaced whole
+  with `os.replace`. A failure before the record is in place removes the temporary file and exits
+  1 with "Nothing was written". A failure after it names the step that failed, and the record on
+  disk is whole.
+- **`--supersedes <id>`** links the new record's *Supersedes* row. It sets the old record's
+  *Superseded by* row and its *Status* to `Superseded`, and changes no other byte, CRLF files
+  included. It also sets the old index row's status. An unknown id or a record already superseded
+  is a refusal found before any write.
+- **The write-adr skill** has four steps: compose the whole body in one new scratch file, write it
+  with one `--body-file` call, handle a refusal by re-creating the body file whole and running
+  the same command, then link from the spec and PR. *Changing a decision* is the same call with
+  `--supersedes`. The working agreement's ADR line says the same.
+- **`check-cost.py`** gives the re-measure's ADR rows (step 3). It splits `new-adr` writes by
+  `--body-file` or not, using the start line's `body=`; runs from before Phase 4 count as
+  *without*. It counts refusals by code. Per ADR file it counts, from `approval-guard.log`'s event
+  rows after the write, edit calls, failed edits, retried edits, whole-file overwrites, failed
+  patches and their `pre` to `post` wall time. A call whose result doesn't say whether it landed
+  makes the count read `unknown` or `≥n`.
+
+**Departures, each small.** Exit 1 is new: a write that failed, distinct from a refusal (2).
+A `##` heading the template doesn't have is allowed, since a misspelt required heading already
+shows as missing. `--source`, `--enforced-where` and `--supersedes` also work without
+`--body-file`, filling the bare template's rows. The index is replaced whole on every write
+rather than appended to, so it is never half-written either. The edit counts print summed by
+`--body-file` or not, and `--json` lists each file's counts. Neither prints a file name, because
+`check-cost.py` prints counts only. Edit tools are matched by exact name from fixed lists, like
+`session-review`'s `CATEGORY`, and a call names an ADR by its path argument, so an index edit that
+mentions the id is not counted. The target in [Before and after](#before-and-after), no edit on an
+ADR written with `--body-file`, is judged by the next re-measure, not by this PR.
+
 ## Pre-existing gate failures
 
 None — every local gate is green on the untouched base (`641baec`): `python -m unittest` over every

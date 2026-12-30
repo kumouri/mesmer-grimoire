@@ -1,6 +1,6 @@
 ---
 name: write-adr
-description: Record a decision as an Architecture Decision Record — one imperative decision sentence, context, options with the chosen one marked, consequences, where the decision is enforced, and when to revisit it. Plain Markdown that pastes cleanly into a wiki page or ticket. Use whenever a decision is made in chat, a meeting, a spec review or a PR thread, or when a spec's open question is answered.
+description: Record a decision as an Architecture Decision Record — one imperative decision sentence, context, options with the chosen one marked, consequences, where the decision is enforced, and when to revisit it — composed whole and written in one new-adr.py call, never edited afterwards. Plain Markdown that pastes cleanly into a wiki page or ticket. Use whenever a decision is made in chat, a meeting, a spec review or a PR thread, or when a spec's open question is answered.
 ---
 
 # Write an ADR
@@ -11,10 +11,43 @@ A decision made in conversation binds nobody. It gets forgotten, then asked agai
 answered differently the second time. It counts as a decision only once it is recorded somewhere
 tracked, in the same change that acts on it.
 
+**Write it whole, in one call, and never edit it afterwards.** Compose the entire record first,
+then run `new-adr.py --body-file` once. The script checks the body before it writes anything, and
+writes the record whole or not at all. Never create the record from the bare template and then
+fill its sections in with edits: those edits are where ADR writing fails and gets retried
+([why](../../docs/check-cost.md#4-new-adrs-2888-writes)).
+
 ## Procedure
 
-1. **Create the record:**
-   `python <kit root>/scripts/new-adr.py "<decision as a short title>"`.
+1. **Compose the body, whole, in one new scratch file** outside the repo (your session's
+   scratch folder or the system temp folder), made with one create and never edited. It holds
+   every section of the template, `<kit root>/templates/adr.md` (or `adr.template`), from `## Decision`
+   to `## Revisit when`, in that order, each heading exactly as the template writes it, and
+   nothing before the first heading: the title and the header rows come from flags.
+   - **Decision.** One imperative sentence with no reasoning in it: "Retry webhook deliveries
+     with exponential backoff, capped at 1 hour." If it takes two sentences, it is two decisions
+     and needs two ADRs.
+   - **Context.** What forced the decision, citing `file:line` or the spec's facts by number.
+   - **Options considered.** Keep the template's table header, and give one row per option,
+     "do nothing" included. Mark exactly one row `**Chosen**` in the last column.
+   - **Consequences.** What gets easier, what gets harder, and what new obligations it creates.
+     If nothing enforces it, say here what will catch a violation, or that nothing will.
+   - **Why not the others.** One line per rejected option, so it isn't re-proposed later.
+   - **Revisit when.** The condition that would reopen the decision.
+
+   Replace every line of the template's guidance and every `…` cell with your own text, and leave
+   no `{{…}}` placeholder.
+2. **Write it, once:**
+
+   ```text
+   python <kit root>/scripts/new-adr.py "<decision as a short title>" --body-file <scratch>/adr-body.md \
+       --source "<spec section, ticket, PR or meeting>" --enforced-where "<file and symbol, CI check, branch rule, or convention only>"
+   ```
+
+   `--body-file -` reads the body from stdin instead. `--source` names where the decision was
+   made. `--enforced-where` names the mechanism: a file and symbol, a CI check, a branch-protection
+   rule, a lint rule. If nothing enforces it, pass `"convention only"`, which tells readers the
+   rule will decay unless someone builds a mechanism for it. Both are required with `--body-file`.
    This writes `docs/adr/<YYYY-MM-DD>-<slug>.md` (or `adr.dir` from config) under the docs folder
    and adds a row to that directory's `README.md` index. The docs folder is the repo root. With
    `docs.localDir` set, it is that git-excluded folder, the record and index are not tracked, and
@@ -36,23 +69,23 @@ tracked, in the same change that acts on it.
    installed, the script also records a lessons-capture candidate from them, so the same answer
    in three ADRs across two specs can surface as one "promote to standard?" question; without
    it, nothing changes.
-2. **Decision.** Write one imperative sentence with no reasoning in it: "Retry webhook deliveries
-   with exponential backoff, capped at 1 hour." If it takes two sentences, it is two decisions and
-   needs two ADRs.
-3. **Context.** Say what forced the decision, citing `file:line` or the spec's facts by number.
-4. **Options considered.** Include "do nothing". Mark the chosen option.
-5. **Consequences.** Say what gets easier, what gets harder, and what new obligations it creates.
-6. **Enforced where.** Name the mechanism: a file and symbol, a CI check, a branch-protection rule,
-   a lint rule. If nothing enforces it, write "convention only". That tells readers the rule will
-   decay unless someone builds a mechanism for it.
-7. **Revisit when.** Name the condition that would reopen the decision.
-8. **Link both ways.** Cite the ADR id in the spec, where the open question now reads
-   `DECIDED (date, ADR id)`, and in the PR description.
+3. **If it refuses (exit 2), nothing was written.** It lists every problem at once: a missing or
+   out-of-order heading, an empty section, guidance text left in, the number of **Chosen** rows, a
+   missing `--source` or `--enforced-where`. Fix them all by creating a new body file whole,
+   rather than editing the old one, and run the same command again: the ADR path is still free.
+   Exit 1 means a write failed: before the record, nothing was written, so run it again; after
+   the record, the message says which step failed, and the record on disk is whole, so finish
+   that step only.
+4. **Link both ways.** Cite the ADR id in the spec, where the open question now reads
+   `DECIDED (date, ADR id)`, and in the PR description. Those are edits of the spec and the PR,
+   never of the ADR.
 
 ## Changing a decision
 
-Don't edit an accepted ADR's decision. Write a new ADR, fill in its `Supersedes`, set the old
-record's `Superseded by` and status, and update both rows in the index.
+Don't edit an accepted ADR, its decision or anything else. Write a new ADR the same way, adding
+`--supersedes <old id>` to the one call. The script sets the new record's *Supersedes*, the old
+record's *Superseded by* and its status to `Superseded`, and both rows in the index, changing
+nothing else in the old file. Neither file is edited by hand.
 
 ## Pasting into a wiki or ticket
 
