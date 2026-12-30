@@ -756,6 +756,94 @@ class Unreadable(Store):
         self.assertIsNone(MARKER_RE.search(repr(session)))
 
 
+class NoExchanges(Store):
+    """A well-formed session with no exchanges is *no exchanges* in every store, and never *could not
+    read*; content no reader knows still is. Before 2026-12-30 a file with no recognised row, which
+    includes an empty one and a VS Code chat opened and never used, counted as could not read."""
+
+    def write(self, store: str, body: str, name: str = "s") -> None:
+        self.count += 1
+        n = self.count
+        home = self.home
+        target = {
+            "copilot-cli": self.copilot / "session-state" / f"{name}{n}" / "events.jsonl",
+            "jetbrains": self.copilot / "jb" / f"{name}{n}" / "partition-1.jsonl",
+            "vscode-json": home / ".config" / "Code" / "User" / "workspaceStorage" / f"w{n}" / "chatSessions" / f"{name}.json",
+            "vscode-jsonl": home / ".config" / "Code" / "User" / "workspaceStorage" / f"w{n}" / "chatSessions" / f"{name}.jsonl",
+            "claude-code": home / ".claude" / "projects" / f"p{n}" / f"{name}.jsonl",
+            "codex": home / ".codex" / "sessions" / "2026" / "12" / "30" / f"rollout-2026-12-30T00-00-0{n}-{name}.jsonl",
+        }[store]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+
+    def reading(self, store: str) -> str:
+        found = mod.discover([store.split("-json")[0] if store.startswith("vscode") else store], {})
+        self.assertEqual(len(found), 1, store)
+        return mod.read_session(found[0], 1, 600)[0].reading
+
+    @staticmethod
+    def lines(*rows: dict) -> str:
+        return "".join(json.dumps(r) + "\n" for r in rows)
+
+    VSCODE_EMPTY = {"version": 3, "sessionId": "s", "creationDate": START * 1000, "requests": []}
+    # Each store's no-exchange shapes: a blank file, and the rows a session writes before its first ask.
+    EMPTY = {
+        "copilot-cli": ["", "\n\n", lines.__func__(
+            {"type": "session.start", "timestamp": iso(0), "data": {"copilotVersion": "1.0.1"}})],
+        "jetbrains": ["", lines.__func__({"type": "partition.created", "timestamp": iso(0), "data": {}})],
+        "vscode-json": ["", json.dumps(VSCODE_EMPTY)],
+        "vscode-jsonl": ["", lines.__func__({"kind": 0, "v": VSCODE_EMPTY})],
+        "claude-code": ["", lines.__func__({"type": "last-prompt", "sessionId": "s"},
+                                           {"type": "queue-operation", "sessionId": "s", "operation": "dequeue"})],
+        "codex": ["", lines.__func__({"timestamp": iso(0), "type": "session_meta", "payload": {"id": "x"}},
+                                     {"timestamp": iso(0), "type": "turn_context", "payload": {"cwd": "/x"}})],
+    }
+    # And what none of them can read: text that isn't JSON, and JSON in no shape the reader knows.
+    BROKEN = {
+        "copilot-cli": ["not a session\n", lines.__func__({"type": "brand.new.event", "data": {}})],
+        "jetbrains": ["not a session\n", lines.__func__({"type": "brand.new.event", "data": {}})],
+        "vscode-json": ['{"requests": [', json.dumps({"version": 3})],
+        "vscode-jsonl": ["not a session\n", lines.__func__({"kind": 2, "k": ["requests"], "v": []})],
+        "claude-code": ["not a session\n", lines.__func__({"kind": "brand-new", "body": {}})],
+        "codex": ["not a session\n", lines.__func__({"timestamp": iso(0), "type": "brand_new", "payload": {}})],
+    }
+
+    def check(self, table: dict, expected: str) -> None:
+        for store, bodies in table.items():
+            for i, body in enumerate(bodies):
+                with self.subTest(store=store, case=i):
+                    for path in (self.copilot / "session-state", self.copilot / "jb", self.home / ".config",
+                                 self.home / ".claude" / "projects", self.home / ".codex" / "sessions"):
+                        shutil.rmtree(path, ignore_errors=True)
+                    self.write(store, body)
+                    self.assertEqual(self.reading(store), expected)
+
+    def test_a_session_with_no_exchanges_is_no_exchanges_in_every_store(self):
+        self.check(self.EMPTY, mod.READ_EMPTY)
+
+    def test_content_no_reader_knows_is_still_could_not_read_in_every_store(self):
+        self.check(self.BROKEN, mod.READ_NONE)
+
+    def test_the_first_line_counts_them_as_no_exchanges_not_unread(self):
+        self.copilot_session(Cop().ask("fix it").say("ok"), age=30)
+        self.write("vscode-json", json.dumps(self.VSCODE_EMPTY))
+        self.write("copilot-cli", "")
+        self.write("codex", "garbage\n")
+        code, _ = self.scan_all()
+        self.assertEqual(code, 0)
+        text = self.text()
+        self.assertEqual(text.splitlines()[0], "4 sessions: read 1, partly read 0, could not read 1, no exchanges 2. "
+                                               "Not fully read: 25%.")
+        self.assertIn("No exchanges found, so nothing was checked: Session", text)
+
+    def test_the_list_shows_a_never_used_chat_with_no_exchanges_not_as_could_not_read(self):
+        self.write("vscode-json", json.dumps(self.VSCODE_EMPTY))
+        code, out = run(mod, "list")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("(could not read)", out)
+        self.assertRegex(out, r"\s0  vscode")
+
+
 # ------------------------------------------------------------------------------- selection
 
 class Selection(Store):

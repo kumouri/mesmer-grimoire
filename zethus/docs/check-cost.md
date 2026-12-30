@@ -76,7 +76,10 @@ from 115 to 369 was read with a format that was not checked on a real session. S
 failing on the current transcript format, and every count below leans toward old sessions (F26).
 *Correction, Phase 1:* a scan numbers its sessions in list order, newest first, so Sessions 146 to
 378 were the **oldest** of that scan, and the counts lean toward new sessions. See
-[As built](#as-built), Phase 1.
+[As built](#as-built), Phase 1. *Amendment, 2026-12-30:* the 108 include sessions with no
+exchanges, counted as could not read by a reader bug, so the real unread share is unknown until
+re-measured (the amendment under F26 in
+[Design §2](#2-session-review-the-limit-the-lost-reason-and-time-per-stage)).
 
 | Turns | Count | | Actions | Count |
 |---|---|---|---|---|
@@ -142,7 +145,7 @@ The headline numbers this spec must move are in [Before and after](#before-and-a
 | F23 | `base-freshness` already logs its start, config, fetch result, verdict and exit, one flushed line each | `zethus/scripts/base-freshness.py:791-857` | read |
 | F24 | The agent file has 167 characters left under its 28,000 budget (the plugin copy, 189) | `scripts/check_zethus_agent_budget.py`, run 2026-12-30 | ran it |
 | F25 | Open PRs #105 and #106 (local docs, Phases 2 and 3) change `new-adr.py`, `new-spec.py`, `baseline-gates.py` and `run-local-gates.py`. #106 adds a commit, in the local docs repo, to every `new-adr` write | `git diff origin/develop...origin/feature/zethus-local-docs-phase3 --stat` | read |
-| F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest as first read (the oldest, by list order: [As built](#as-built), Phase 1), and read a long run of others with a format not checked on a real session. The stores' formats were last checked in November 2026 | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*) | measured, 2026-12-30 |
+| F26 | On a real install, `session-review` could not read 108 of 378 sessions, nearly all of them the newest as first read (the oldest, by list order: [As built](#as-built), Phase 1), and read a long run of others with a format not checked on a real session. The stores' formats were last checked in November 2026. *Amended 2026-12-30:* the 108 include sessions with no exchanges, miscounted by a reader bug fixed in Phase 1, so they don't show a format break by themselves | the second measurement ([above](#the-problem-measured)); `session-review-guarantee.md` (*Where sessions live*); the amendment under F26 in [Design §2](#2-session-review-the-limit-the-lost-reason-and-time-per-stage) | measured, 2026-12-30 |
 | F27 | The same report, at the default line limit, dropped 13 patterns' definitions and said so only in its last line. A reader at the default limit gets counts without what they count | the second measurement ([above](#the-problem-measured)) | measured, 2026-12-30 |
 
 **What this research did not cover.** The measured install's logs: they are not in this repo, and
@@ -291,6 +294,25 @@ with the limit and the hidden refusal:
   partly read, could not read and no exchanges, out of the total, with the share unread or partly
   read as a percentage. A second fixed line says when the unread sessions are mostly the newest,
   so a skew toward old sessions is never silent. The counts below those lines stay as they are.
+
+**Amendment, 2026-12-30: the *could not read* count was inflated by a reader bug.** After the
+measurement, Ceryce had the report's unread sessions looked into on the measured install, and that
+found a bug: a session with no exchanges could be counted as *could not read*. The reader took a
+file with no recognised row for a format it didn't know, and a file with nothing in it, or a VS
+Code chat opened and never used (an empty `requests` list), has no recognised row. On a second
+install every never-used VS Code chat had been counted that way. Phase 1 fixes it in
+`read_session`: an adapter now counts every row it parsed (`Parsed.rows`), so a well-formed session
+with zero exchanges is *no exchanges* in every store, and text that isn't JSON, or JSON in no shape
+the reader knows, is still *could not read*. So:
+
+- **The measured 108 are too high, and the 3 too low,** by an unknown number of no-exchange
+  sessions. The real unread share is unknown until the scan is re-run on that install with the fix
+  ([How to re-measure](#how-to-re-measure)), and the census there shows which store and version
+  any sessions still unread come from.
+- **The measurement no longer shows a format break by itself.** F26's claim that the reader fails
+  on the current format rested on that count. The throwaway-session check of the current format
+  stays: it is still the right guard against a format that drifts, whatever the count turns out to
+  be.
 
 **The line limit drops definitions (F27).** It is the same kind of fault as the hidden refusal:
 the default quietly withholds what the reader needs, and says so only at the end. Fixed in Phase 1
@@ -600,6 +622,12 @@ its variable joins Phase 0's list of log variables in `tests/__init__.py`):
   `claude_2_1_358` fixture, in the adapter tests and the canary, and the guarantee's *Where
   sessions live* row records 2.1.358. Only this one throwaway session was run, so Copilot CLI's
   current version was not re-checked here.
+- **No exchanges is not could not read** (the amendment under F26, 2026-12-30). `read_session`
+  called any file with no recognised row unreadable, which caught empty files and never-used VS
+  Code chats. Adapters now count the rows they parse (`Parsed.rows`), and a VS Code state counts as
+  one recognised row. A file with nothing in it, or rows a session writes before its first ask, is
+  *no exchanges* in every store. A file with content in no known shape is still *could not read*.
+  The report's first line, the census, `list` and the run log all take the corrected reading.
 - **`session-review.py census`**, so the unread format can be found where the sessions are: one
   row per store, file layout and host version, with the session count, the span of list numbers,
   and how many were read, partly read, could not read and had no exchanges. The layout comes from
@@ -656,6 +684,7 @@ None needed.
 | 1 | Every session-review log line passes the vocabulary check; a line built with a title in it is refused | unit | The log can't become a second copy of a session |
 | 1 | A fixture from a throwaway session on the current host version is read, not *could not read*, and its canary markers reach no output | unit | F26's format gap is closed without weakening the guarantee |
 | 1 | A scan where some sessions can't be read puts the read, partly read, could not read and no exchanges counts and the unread share on the report's first line, and the skew line when the unread ones are the newest | unit | An unread share is never silent |
+| 1 | In every store, a blank file and a session that ends before its first ask read as *no exchanges*, and text that isn't JSON or JSON in no known shape as *could not read*; the first line and `list` count them so | unit | A no-exchange session never inflates the unread share (the amendment under F26) |
 | 1 | A scan where every pattern fires, at the default line limit, has every pattern's definition in the appendix; a limit low enough to shorten the report cuts detail rows only, and says so on a line near the top | unit | F27 is closed: the default never drops a definition |
 | 2 | Fixture sessions give the expected agent and waiting minutes per stage; a session with no Zethus script shows *no stage seen* | unit | Table B is measurable, and an unknown is never a zero |
 | 3 | Same key: the second survey is a hit, runs no gate (a gate that writes a sentinel file proves it) and prints `CACHED` | unit | A hit is a hit, and is labelled |
@@ -738,7 +767,7 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 | Table B cells measured | 0 of 18 | 18, where the session store has timestamps |
 | `session-review` refusal reasons that reach the caller | 0 of 2 | every one, with a code, on stdout and in the log |
 | Edits on an ADR file after `new-adr` writes it, and how many failed, were retried or overwrote the file | not measured | 0 for every ADR written with `--body-file` |
-| Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the oldest by list order | every format the census finds read; the unread share on the report's first line |
+| Sessions `session-review` could not read or only partly read | 141 of 378 (108 + 33), mostly the oldest by list order; the 108 include no-exchange sessions a reader bug miscounted (amended 2026-12-30) | every format the census finds read; the unread share on the report's first line |
 | Failure patterns, from the same scan | the 14 in [the second measurement](#the-problem-measured), led by retried after its own error 1,771 and turn ended with no reply 830 (lower bounds) | re-reported by the same scan, in total and per session read |
 | Pattern definitions dropped at the default line limit | 13 | 0 |
 
@@ -892,7 +921,7 @@ which reopens its option B for Stage 0's survey only.
 [`session-review-guarantee.md`](session-review-guarantee.md) gains an amendment recording question
 4's ruling, one report plus a checked run log. Each phase updates the docs its code changes: the
 script docstrings, the README's script table, `phase-minus-one.md`, layers 4 and 6 and the
-*Where sessions live* table of `session-review-guarantee.md` in Phase 1, the spec skills and templates, the *Enforced where*
+*Where sessions live* table and *A format that drifts shows up* of `session-review-guarantee.md` in Phase 1, the spec skills and templates, the *Enforced where*
 of `run-once-per-phase.md`'s addendum in Phase 3, and the `write-adr` skill and `new-adr.py`'s
 docstring in Phase 4.
 

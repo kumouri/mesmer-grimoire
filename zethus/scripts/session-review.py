@@ -43,7 +43,8 @@ appendix at the end, which the limit doesn't count.
 
 **Read-only.** Sessions are opened for reading. No network, nothing spawned, and nothing written but
 the report and the checked run log (hence no bytecode cache for the shared helpers). A session that
-can't be parsed appears as "could not read", never as a clean session with no failures.
+can't be parsed appears as "could not read", never as a clean session with no failures. A file with
+nothing in it, or a session that ends before its first ask, is "no exchanges", not "could not read".
 
 **Limits** are defaults, set by flag or ``sessionReview.*`` in the Zethus config: ``listLimit``,
 ``maxSessions``, ``maxReportLines`` (the appendix not counted), ``maxTableRows``, ``stallMinutes``.
@@ -206,11 +207,14 @@ class Ev:
 
 @dataclass
 class Parsed:
+    """What an adapter got from a file. ``rows`` counts every record it parsed, known or not, so a
+    file with nothing in it (``rows`` and ``malformed`` both 0) is told apart from one it can't read."""
     events: list[Ev] = field(default_factory=list)
     title: str = ""
     malformed: int = 0
     recognised: int = 0
     unrecognised: int = 0
+    rows: int = 0
 
 
 @dataclass
@@ -257,6 +261,7 @@ def _rows(paths: list[Path], parsed: Parsed):
                     parsed.malformed += 1
                     continue
                 if isinstance(row, dict):
+                    parsed.rows += 1
                     yield row
                 else:
                     parsed.malformed += 1
@@ -591,9 +596,14 @@ def _vscode_replay(path: Path) -> dict:
 def parse_vscode(paths: list[Path]) -> Parsed:
     """``chatSessions/*.json`` or ``.jsonl``, read from VS Code's source, never from a real session.
 
-    Parts have no timestamps of their own, so a stall can't be seen here.
+    Parts have no timestamps of their own, so a stall can't be seen here. The state itself is one
+    recognised row, so a chat opened and never used (``requests`` empty) has no exchanges; it is
+    not unreadable. A blank file is the same: there is nothing in it to misread.
     """
     path = paths[0]
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        if not fh.read().strip():
+            return Parsed()
     if path.suffix == ".jsonl":
         state = _vscode_replay(path)
     else:
@@ -602,7 +612,7 @@ def parse_vscode(paths: list[Path]) -> Parsed:
     requests = state.get("requests") if isinstance(state, dict) else None
     if not isinstance(requests, list):
         raise ValueError
-    parsed = Parsed(title=str(state.get("customTitle") or ""), recognised=len(requests))
+    parsed = Parsed(title=str(state.get("customTitle") or ""), recognised=1 + len(requests), rows=1)
     for request in requests:
         if not isinstance(request, dict):
             parsed.malformed += 1
@@ -962,7 +972,10 @@ def read_session(candidate: Candidate, label: int, stall_seconds: float) -> tupl
         return Session(label, READ_NONE, "cannot open the file"), ""
     except Exception:       # a parser error's message can quote the file, so it is not kept
         return Session(label, READ_NONE, "not a format this reader knows"), ""
-    if parsed.recognised == 0 or parsed.unrecognised > parsed.recognised:
+    # Something was in the file and none of it was a known shape, or the unknown outweighs the
+    # known: a format break. A file with nothing in it is no exchanges, below, not this.
+    unknown_only = parsed.recognised == 0 and (parsed.rows or parsed.malformed)
+    if unknown_only or parsed.unrecognised > parsed.recognised:
         return Session(label, READ_NONE, "not a format this reader knows"), ""
     try:
         first, last = _span(parsed.events)

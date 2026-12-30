@@ -131,10 +131,15 @@ file edit. The edit patterns undercount wherever a host does that.
 
 A stop hook's refusal reaches the model as a queued message. If a store logs that as a user message, it counts as an ask, which splits one exchange into two.
 
-**A format that drifts shows up.** A file with no recognisable event is *could not read*. Copilot
+**A format that drifts shows up.** A file with content and no recognisable event, or more unknown
+events than known ones, is *could not read*. Copilot
 tool events under names the adapter doesn't know make a session *partly read* rather than quietly
-turning it into talk with no actions. A session with no asks says *no exchanges*. Nothing in that
-list reads as a clean session.
+turning it into talk with no actions. A session with no asks says *no exchanges*, and so does a
+file with nothing in it, or a VS Code chat opened and never used (an empty `requests` list): there
+is nothing in either to misread, so neither is counted as a format break. Until 2026-12-30 both
+counted as *could not read*, which inflated that count
+([`check-cost.md`](check-cost.md#2-session-review-the-limit-the-lost-reason-and-time-per-stage),
+the amendment under F26). Nothing in that list reads as a clean session.
 
 **Finding which format it is, without the text.** `session-review.py census` prints one row per
 store, file layout and host version, with how many sessions each has, the span of list numbers they
