@@ -295,6 +295,11 @@ same, and every config the value overrode.
 - **Readers read both.** A repo that switches to local keeps its committed specs where they are.
   `run-local-gates` and `gate-remediation-check` read both places, and the writers write only to
   the folder.
-- **What deletes them.** `git clean -fdx` and `git clean -ffdx` delete them, and so does
-  `git worktree remove` on a worktree holding the folder. Zethus never runs `git clean`. Tell the
-  person before anything that would.
+- **History.** The folder is a git repo of its own, with no remote. `docs-location.py --exclude`
+  makes it one, as does the first `new-spec.py` or `new-adr.py` write. Each of those writes is a
+  commit there, and at the end of each phase `implement-phase` runs
+  `python <kit root>/scripts/docs-location.py --commit "<phase>: <what it did>"`. That repo is never
+  pushed, so none of these commits needs an approval.
+- **What deletes them.** `git clean -ffdx` deletes them, and so does removing the worktree or clone
+  that holds the folder. Plain `git clean -fdx` leaves a folder that is its own repo, but deletes one
+  that isn't yet. Zethus never runs `git clean`. Tell the person before anything that would.

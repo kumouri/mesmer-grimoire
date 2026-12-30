@@ -4,7 +4,9 @@ Phase 0: `docs-location.py`, the report-only script. Phase 1: the resolver (`_co
 and the pointer guards in `docs-pointer-check.py` (the ignored-target rule, `--local-leaks` with
 `--body-file`, and walking the local folder). Phase 2: the writers (`new-spec`, `new-adr`) and
 readers (`run-local-gates`, `gate-remediation-check`, `baseline-gates scope`) on the resolver,
-`docs-location.py --exclude`, the session-start line and the agent's config list. Every test runs in a throwaway git repo under a
+`docs-location.py --exclude`, the session-start line and the agent's config list. Phase 3: the
+local folder as its own git repo (`--exclude` inits it, each write is a commit, `--commit` at a
+phase's end, and F8: it survives `git clean -fdx`). Every test runs in a throwaway git repo under a
 throwaway home, so no developer's own config, git identity or forge account is read.
 """
 from __future__ import annotations
@@ -711,6 +713,113 @@ class Phase2AgentAndDocs(unittest.TestCase):
         self.assertIn("A tracked file never links to a local-only doc", rules)
         agreement = (KIT / "copilot-instructions.md").read_text(encoding="utf-8")
         self.assertIn("docs.localDir", agreement)
+
+
+class Phase3History(LocalDocsRepo):
+    """The local folder as its own git repo, with no remote (question 5)."""
+
+    def local(self):
+        self.exclude(".copilot/")
+        self.config(".copilot/zethus")
+
+    @property
+    def folder(self) -> Path:
+        return self.repo / ".copilot" / "zethus"
+
+    def spec(self, title: str = "Retry webhooks") -> tuple[int, str]:
+        return run(spec_mod, "full", title, "--repo", str(self.repo), "--owner", "alice",
+                   "--requester", "alice", "--date", "2026-01-15")
+
+    def log(self) -> list[str]:
+        return git(self.folder, "log", "--format=%s").splitlines()
+
+    def test_exclude_makes_the_folder_a_repo_with_no_remote(self):
+        self.config(".copilot/zethus")
+        code, out = run(location, "--repo", str(self.repo), "--exclude", "--log", "off")
+        self.assertEqual(code, 0, out)
+        self.assertIn("made .copilot/zethus a git repo of its own, with no remote", out)
+        self.assertTrue((self.folder / ".git").is_dir())
+        self.assertEqual(git(self.folder, "remote").strip(), "")
+        self.assertEqual(self.status(), "?? .copilot/zethus.config.json\n")   # only the folder
+        code, out = run(location, "--repo", str(self.repo), "--exclude", "--log", "off")
+        self.assertIn("already a git repo of its own", out)
+        report = self.report()
+        self.assertTrue(report["folders"][0]["own_repo"])
+
+    def test_each_script_write_is_a_commit_there(self):
+        self.local()
+        code, out = self.spec()
+        self.assertEqual(code, 0, out)
+        self.assertIn("made .copilot/zethus a git repo of its own", out)   # first write inits
+        self.assertRegex(out, r"committed in the local docs repo \([0-9a-f]+\)")
+        code, out = run(adr_mod, "Use the outbox", "--repo", str(self.repo), "--deciders", "alice",
+                        "--date", "2026-01-15")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.log(), ["adr: 2026-01-15-use-the-outbox (Proposed), by new-adr",
+                                      "spec: retry-webhooks (full, DRAFT), by new-spec"])
+        files = git(self.folder, "ls-files").split()
+        self.assertEqual(sorted(files), ["docs/adr/2026-01-15-use-the-outbox.md",
+                                         "docs/adr/README.md", "docs/specs/retry-webhooks.md"])
+        self.assertEqual(self.status(), "")
+
+    def test_a_local_spec_survives_git_clean_fdx(self):
+        """F8: an excluded folder that is its own repo survives `git clean -fdx`, not `-ffdx`."""
+        self.local()
+        self.assertEqual(self.spec()[0], 0)
+        spec = self.folder / "docs" / "specs" / "retry-webhooks.md"
+        git(self.repo, "clean", "-fdx", "-q")
+        self.assertTrue(spec.is_file(), "git clean -fdx deleted the local spec")
+        self.assertEqual(len(self.log()), 1)
+        git(self.repo, "clean", "-ffdx", "-q")
+        self.assertFalse(spec.exists(), "-ffdx is documented as deleting it")
+
+    def test_without_a_repo_git_clean_fdx_deletes_it(self):
+        """F7, the reason for Phase 3: a plain excluded folder is lost to `git clean -fdx`."""
+        self.local()
+        spec = self.write(".copilot/zethus/docs/specs/plain.md", "# Plain\n")
+        git(self.repo, "clean", "-fdx", "-q")
+        self.assertFalse(spec.exists())
+
+    def test_commit_records_a_phase_end(self):
+        self.local()
+        self.assertEqual(self.spec()[0], 0)
+        spec = self.folder / "docs" / "specs" / "retry-webhooks.md"
+        spec.write_text(spec.read_text(encoding="utf-8") + "\n- **Phase 0.** As built.\n",
+                        encoding="utf-8")
+        code, out = run(location, "--repo", str(self.repo), "--commit", "phase 0: report only",
+                        "--log", "off")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"committed in the local docs repo \([0-9a-f]+\)")
+        self.assertEqual(self.log()[0], "phase 0: report only")
+        code, out = run(location, "--repo", str(self.repo), "--commit", "phase 0 again",
+                        "--log", "off")
+        self.assertEqual(code, 0, out)
+        self.assertIn("nothing new to commit", out)
+
+    def test_commit_without_the_key_or_a_message_is_a_usage_error(self):
+        code, out = run(location, "--repo", str(self.repo), "--commit", "x", "--log", "off")
+        self.assertEqual(code, 2, out)
+        self.local()
+        code, out = run(location, "--repo", str(self.repo), "--commit", " ", "--log", "off")
+        self.assertEqual(code, 2, out)
+
+    def test_with_no_git_identity_the_commit_falls_back_to_zethus(self):
+        self.local()
+        self.assertEqual(self.spec()[0], 0)
+        self.assertEqual(git(self.folder, "log", "--format=%an|%ae").strip(), "Zethus|")
+
+    def test_committed_mode_makes_no_repo(self):
+        code, out = self.spec()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("local docs repo", out)
+        self.assertFalse((self.repo / "docs" / ".git").exists())
+
+    def test_the_session_line_says_what_clean_deletes(self):
+        self.local()
+        self.assertIn("until `python", hook.agreement(str(self.repo)))
+        run(location, "--repo", str(self.repo), "--exclude", "--log", "off")
+        text = hook.agreement(str(self.repo))
+        self.assertIn("It is a git repo of its own, so `git clean -fdx` leaves it", text)
 
 
 if __name__ == "__main__":

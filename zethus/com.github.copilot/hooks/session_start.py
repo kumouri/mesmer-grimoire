@@ -82,8 +82,12 @@ def local_docs(cwd: str) -> str:
                 + "). No tracked file, commit message or PR body links to or names them: run "
                 f"`python {root}/scripts/docs-pointer-check.py --local-leaks <base>` before every "
                 "push and PR, and state in the PR body what a reviewer needs from the spec. "
-                "`git clean -ffdx`, `git clean -fdx`, and removing a worktree that holds the "
-                "folder, delete them.")
+                + ("It is a git repo of its own, so `git clean -fdx` leaves it; `git clean -ffdx`, "
+                   "and removing the worktree or clone that holds it, delete it."
+                   if (where.root / ".git").exists() else
+                   "`git clean -ffdx`, `git clean -fdx`, and removing a worktree that holds the "
+                   f"folder, delete them, until `python {root}/scripts/docs-location.py --exclude` "
+                   "makes it a git repo of its own."))
         if ignored is not None and probe not in ignored:
             text += (f" The folder is NOT ignored by git yet: run `python {root}/scripts/"
                      f"docs-location.py --exclude` yourself before writing a spec or ADR (it adds "

@@ -4,6 +4,7 @@
     python <kit root>/scripts/docs-location.py
     python <kit root>/scripts/docs-location.py --json
     python <kit root>/scripts/docs-location.py --exclude
+    python <kit root>/scripts/docs-location.py --commit "phase 1: retry limit read from config"
 
 **A report,** which writes nothing in the repo, and **``--exclude``**, which adds one line to the
 clone's private exclude file and nothing else. Part of [keep specs and ADRs local](../docs/local-docs.md).
@@ -37,16 +38,24 @@ checkout, the main one from a linked worktree; one file covers every worktree of
 asks git again to confirm it took. When the folder is already ignored it adds nothing. It never
 touches ``.gitignore``, which is itself a tracked change. That file is in ``.git`` and no one else
 sees it, so the agent runs this itself and says so in one line rather than asking (question 4).
-With ``docs.localDir`` unset it is a usage error: there is no folder to exclude.
+It also makes the folder a git repo of its own, with no remote (``git init``), when it isn't
+one yet, so local docs keep history and survive ``git clean -fdx``; only ``git clean -ffdx`` and
+removing the worktree or clone that holds the folder delete them (question 5). With
+``docs.localDir`` unset it is a usage error: there is no folder to exclude.
+
+**``--commit MESSAGE``** commits everything in that repo, for ``implement-phase`` at each phase's
+end; with nothing new it says so and exits 0. ``new-spec.py`` and ``new-adr.py`` commit what they
+write on their own. The repo has no remote and is never pushed, so no commit there needs an
+approval.
 
 The run log is ``~/.copilot/zethus/logs/docs-location.log`` unless ``--log`` or
 ``$ZETHUS_DOCS_LOCATION_LOG`` names another; ``off`` turns it off. It records the checkout, each
 config that sets the key (never anything else in it), the winner and the ignore answer, one
 flushed line each.
 
-Exit codes: 0 report printed, or the folder is excluded · 2 usage error (no repo at ``--repo``, an
-unreadable ``--config``, a ``docs.localDir`` that is unset or outside the repo, an exclude line
-that didn't take).
+Exit codes: 0 report printed, the folder excluded, or committed · 2 usage error (no repo at
+``--repo``, an unreadable ``--config``, a ``docs.localDir`` that is unset or outside the repo, an
+exclude line that didn't take, a commit that couldn't be made).
 """
 from __future__ import annotations
 
@@ -59,8 +68,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    LOCAL_DOCS_KEY, DocsRoot, RunLog, UsageError, cfg, docs_root, exclude_file, exclude_line,
-    find_repo_root, git, load_config, main_checkout, rel, run_log_path,
+    LOCAL_DOCS_KEY, DocsRoot, RunLog, UsageError, cfg, commit_local, docs_root, ensure_local_repo,
+    exclude_file, exclude_line, find_repo_root, git, load_config, main_checkout, rel, run_log_path,
 )
 
 LOG_ENV = "ZETHUS_DOCS_LOCATION_LOG"
@@ -198,7 +207,24 @@ def exclude(repo: Path, explicit: str | None, log: RunLog) -> list[str]:
                              f"{where.value!r} (a negating pattern?); nothing else changed")
         out.append(f"added {line} to {shown}, the clone's private exclude file (a local file in "
                    ".git that no one else sees); git now ignores the local docs folder")
+    out.append(ensure_local_repo(where, log))
     return out
+
+
+def commit(repo: Path, explicit: str | None, message: str, log: RunLog) -> list[str]:
+    """Commit everything in the local docs repo (``--commit``)."""
+    where = docs_root(repo, explicit, log)
+    if not where.local:
+        raise UsageError(f"{KEY} is not set, so there is no local docs repo to commit in")
+    if not message.strip():
+        raise UsageError("--commit needs a message, e.g. 'phase 1: retry limit read from config'")
+    out = [] if (where.root / ".git").exists() else [ensure_local_repo(where, log)]
+    done = commit_local(where, None, message.strip(), log)
+    if not done:
+        raise UsageError(f"{where.show(where.root)} is not a git repo, and could not be made one")
+    if done.startswith("not committed"):
+        raise UsageError(done)
+    return out + [done]
 
 
 def render(r: Report) -> str:
@@ -240,7 +266,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--exclude", action="store_true",
                    help="add the local docs folder to the clone's info/exclude, if git doesn't "
-                        "ignore it yet")
+                        "ignore it yet, and make it a git repo of its own")
+    p.add_argument("--commit", metavar="MESSAGE",
+                   help="commit everything in the local docs repo (implement-phase, phase end)")
     p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
                                  "~/.copilot/zethus/logs/docs-location.log)")
     args = p.parse_args(argv)
@@ -249,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         if not repo.is_dir():
             raise UsageError(f"no such directory: {args.repo}")
+        if args.commit is not None:
+            log(f"docs-location: start (--commit), repo {repo.name}")
+            print("\n".join(commit(repo, args.config, args.commit, log)))
+            return 0
         if args.exclude:
             log(f"docs-location: start (--exclude), repo {repo.name}")
             print("\n".join(exclude(repo, args.config, log)))
