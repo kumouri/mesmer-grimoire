@@ -902,8 +902,8 @@ fetched*.
 **Departures, each small.**
 
 - *Research* runs from Orient's end to the next stage's start, whichever that is. The design names
-  Spec's start, which is the spec path. On the one-off path there is no spec, and the reading
-  before the first edit is research too.
+  Spec's start. A session that takes up work whose spec an earlier session wrote runs no
+  `new-spec`, and its reading before the first edit is research too.
 - An Orient script starts Orient only before any stage or after a PR. `base-freshness` also runs at
   pre-push, and as a lookup while researching, so later in the work it changes nothing. Pre-push's
   few seconds of `base-freshness` count toward the stage before Gates.
