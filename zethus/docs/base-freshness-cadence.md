@@ -9,7 +9,7 @@
 | Enforced where | [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md) ("Check the base at two points"), [`../copilot-instructions.md`](../copilot-instructions.md), [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md) step 0 and *Bring a stale branch up to date*, `--merge-base-only` and the STALE message in [`../scripts/base-freshness.py`](../scripts/base-freshness.py), the stale-base refusal in [`../com.github.copilot/hooks/stop_guard.py`](../com.github.copilot/hooks/stop_guard.py), and the base-merge pass-through in [`../com.github.copilot/hooks/approval_guard.py`](../com.github.copilot/hooks/approval_guard.py) |
 | Supersedes | the original cadence: `base-freshness.py` at the start of every stage, plus separately inside several skills |
 | Superseded by | — |
-| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. 2026-12-09: a stale branch is brought up to date by merging the base in, not by rebasing, in every style (`branchModel.update`), and the person can skip the update for a task, which runs both checkpoints with `--as-is` ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). 2026-12-24: merge or rebase is a setting per branch (`branchModel.updates`), merge stays the default for every branch, and the checks read a branch with merges, or one others push to, without ever planning a force push for it ([below](#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)). |
+| Amended | 2026-10-19: Docs moved before Gates, so the stages between the checkpoints are now 1–5 and 7 ([run each check once per phase](run-once-per-phase.md)). The two checkpoints are unchanged. 2026-11-10: the agent rebases a stale branch itself instead of asking the person to ([below](#amendment-2026-11-10-zethus-rebases-a-stale-branch-itself)). The two checkpoints, and that neither is skippable, are unchanged. 2026-11-19: each branch has its own base ([per-branch bases](per-branch-bases.md)); the two checkpoints run per branch, against that base, and `--base-for`, like `--merge-base-only`, never gates. 2026-12-09: a stale branch is brought up to date by merging the base in, not by rebasing, in every style (`branchModel.update`), and the person can skip the update for a task, which runs both checkpoints with `--as-is` ([below](#amendment-2026-12-09-merge-the-base-in-and-skip-the-update-when-asked)). 2026-12-24: merge or rebase is a setting per branch (`branchModel.updates`), merge stays the default for every branch, and the checks read a branch with merges, or one others push to, without ever planning a force push for it ([below](#amendment-2026-12-24-merge-or-rebase-per-branch-and-merge-by-default)). 2026-12-30: a lookup that follows a checkpoint reuses that checkpoint's fetch, and never another's ([below](#amendment-2026-12-30-a-lookup-at-a-checkpoint-reuses-its-fetch)). |
 
 This repo keeps no `docs/adr/` of its own (`zethus/scripts/new-adr.py` writes ADRs into a
 *consuming* project), so the kit's own decisions are recorded here, in ADR shape.
@@ -315,3 +315,30 @@ there, merge it in, is right either way.
 
 **What doesn't change.** The two checkpoints, `--as-is`, the push and PR approval walls, and
 rebase with its walls wherever a branch's setting says `"rebase"`. Rebase stays fully supported.
+
+## Amendment, 2026-12-30: a lookup at a checkpoint reuses its fetch
+
+| Field | Value |
+|---|---|
+| Status | Accepted |
+| Deciders | Ceryce Armstrong |
+| Source | Ceryce's ruling on a measurement of gate overlap, 2026-12-30 ([check-cost, question 6](check-cost.md#decisions)) |
+| Enforced where | `--reuse-fetch`, the checkpoint file and `CHECKPOINT_MINUTES` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py); the two lookups in [zethus-pr-description](../skills/zethus-pr-description/SKILL.md#step-1-diff-against-the-right-base); `tests/test_zethus_gate_overlap.py` |
+
+**What was wrong.** A measurement found lookup-only runs (`--merge-base-only`, `--base-for`)
+fetching on their own: 24 successful and 5 failed in 30 days on one install. Each lookup fetched
+once per run, a stacked parent added a remote query, and the PR description's merge-base fallback
+fetched again straight after pre-push had fetched.
+
+**Decision.** A lookup that follows a checkpoint says so, with `--reuse-fetch`, and then uses the
+base and merge-base that checkpoint's fetch produced, with no fetch and no remote query for a
+parent the checkpoint already asked about. A checkpoint run leaves a file in the worktree's git
+directory, and the lookup reuses it for at most 60 minutes. A checkpoint whose fetch failed, or
+that didn't fetch, deletes it. The design is in
+[check-cost §5.1](check-cost.md#51-a-lookup-at-a-checkpoint-reuses-that-checkpoints-fetch).
+
+**What doesn't change.** Stage 0 and pre-push each keep their own fetch, and so does the run that
+confirms a branch is FRESH after an update, since each is a gate. A fetch is never reused across
+checkpoints, because that could miss remote changes: `--reuse-fetch` on a gating run is a usage
+error, and a lookup without the flag fetches as it always did. `--merge-base-only` and
+`--base-for` still never gate.
