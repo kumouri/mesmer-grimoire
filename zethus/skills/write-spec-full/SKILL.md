@@ -55,7 +55,11 @@ of these, so a minimum spec can be promoted later by adding sections.
    before asking.
    **Phase -1.** Paste the Stage 0 survey (`<kit root>/scripts/baseline-gates.py survey`) into the
    spec's **Pre-existing gate failures** section: `None — …` if every gate was green (then drop the
-   Phase -1 row), else its table, each row `fix` or `ask`. Phase -1 fixes the `fix` rows first, in
+   Phase -1 row), else its table, each row `fix` or `ask`. A survey whose inputs all match one
+   already run prints `CACHED, not re-run` and the run it came from: write the cached form it
+   prints, `None — … (cached result of run <id>).`, or its table, never as a fresh run. `--fresh`
+   re-runs it ([why](../../docs/check-cost.md#1-a-result-cache-for-baseline-gatespy-survey)).
+   Phase -1 fixes the `fix` rows first, in
    its own branch and PR (or its own commit series), before Phase 0. An `ask` row (a failing test
    whose fix needs a decision, a gate needing a credential) gets a **Gate remediation** row with
    Remediation phase `Phase -1`, asked at sign-off with the other rulings

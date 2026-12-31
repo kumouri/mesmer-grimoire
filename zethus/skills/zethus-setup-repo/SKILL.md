@@ -82,6 +82,7 @@ reason.
 | `oneOff.confirm` | `false` | the person asking is already the go-ahead |
 | `memory.enabled`, `memory.mode` | `true`, `"shadow"` | records lessons candidates and stores nothing until the person turns it up |
 | `sessionReview.*` | The built-in values | no reason to differ |
+| `baselineGates.cache`, `baselineGates.cacheHours` | `true`, `24` | the Stage 0 survey reuses a matching result for a day; `false`, or fewer hours, only when a gate pulls dependencies that move under one commit (then `"cache": false` on that gate in `gates.steps` is the narrower fix) |
 | `stories.dir`, `jira.*` | Include only with tracker evidence, else omit | ticket keys appear in 40 of the last 200 subjects |
 | `jenkins.*` | Include only with Jenkins evidence, else omit; never a URL | a `Jenkinsfile` is present |
 | `modernization.*`, `overseer.*` | Omit | no legacy-modernization signs |

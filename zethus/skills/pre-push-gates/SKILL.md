@@ -51,7 +51,8 @@ red. The run that clears the push starts after the last edit, on the exact tree 
    files (`package.json`, `Makefile`, `pyproject.toml`, Gradle, Maven, .NET, Go, Cargo). **Compare
    the list against the CI config** (a workflow, a Jenkinsfile, whatever the repo's CI runs). If CI
    runs a gate the list doesn't have, add it to `gates.steps` now. A local run that skips a CI gate
-   is a partial run. The Phase -1 survey at Stage 0 runs the same list on the untouched base.
+   is a partial run. The Phase -1 survey at Stage 0 runs the same list on the untouched base. It
+   may reuse a cached survey; this run never does: every gate here runs fresh.
 2. **Run them all:** `python <kit root>/scripts/run-local-gates.py`.
    The script checks the **working tree on disk**, uncommitted changes included, and its header
    says so. Commit after it goes green, not before, so what you push is what you checked.

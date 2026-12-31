@@ -8,6 +8,8 @@ Where the gates come from, in order:
 
 1. ``gates.steps`` in the config — an ordered list of ``{"name", "command"}``; ``command`` is a
    string or an argv list. An optional ``"exitCode"`` sets the expected exit code (default 0).
+   An optional ``"cache": false`` is read only by ``baseline-gates survey``, whose cache never
+   reuses that gate's result; this script keeps no cache at all (``docs/check-cost.md`` §1).
 2. The Amphion-shaped keys ``gates.lint`` / ``gates.build`` / ``gates.test`` (run in that order),
    plus ``gates.mandatedChecks[]``. A mandated check with no ``exitCode`` has only a prose
    ``expect``, which a script cannot judge. It is still **run**, and its output printed, but listed
@@ -101,6 +103,7 @@ class Gate:
     source: str
     expect_exit: int = 0
     manual: str | None = None          # prose expectation a script can't judge
+    cache: bool = True                 # false: baseline-gates survey always runs it (never here)
     status: str = "PENDING"            # PASS | FAIL | SKIP | MANUAL
     seconds: float | None = None
     note: str = ""
@@ -144,7 +147,8 @@ def gates_from_config(config: dict) -> list[Gate]:
                 raise UsageError(f"gates.steps[{i}] needs a 'command'")
             name = str(step.get("name") or f"step-{i + 1}")
             gates.append(Gate(name, _split(step["command"]), "config",
-                              expect_exit=int(step.get("exitCode", 0))))
+                              expect_exit=int(step.get("exitCode", 0)),
+                              cache=_cache_flag(step, f"gates.steps[{i}]")))
         return gates
     for key in ("lint", "build", "test"):
         command = cfg(config, f"gates.{key}")
@@ -154,13 +158,22 @@ def gates_from_config(config: dict) -> list[Gate]:
         if not isinstance(check, dict) or "command" not in check:
             raise UsageError(f"gates.mandatedChecks[{i}] needs a 'command'")
         name = str(check.get("name") or f"mandated-{i + 1}")
+        flag = _cache_flag(check, f"gates.mandatedChecks[{i}]")
         if "exitCode" in check:
             gates.append(Gate(name, _split(check["command"]), "config",
-                              expect_exit=int(check["exitCode"])))
+                              expect_exit=int(check["exitCode"]), cache=flag))
         else:
             gates.append(Gate(name, _split(check["command"]), "config",
-                              manual=str(check.get("expect") or "see config")))
+                              manual=str(check.get("expect") or "see config"), cache=flag))
     return gates
+
+
+def _cache_flag(step: dict, where: str) -> bool:
+    """A step's ``"cache"`` (default true): false means a survey never reuses its result."""
+    value = step.get("cache", True)
+    if not isinstance(value, bool):
+        raise UsageError(f"{where}.cache must be true or false")
+    return value
 
 
 def _read(path: Path) -> str:

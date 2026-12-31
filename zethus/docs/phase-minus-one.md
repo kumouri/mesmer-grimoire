@@ -37,7 +37,11 @@ Nothing looked at the base before the work started.
    same list `pre-push-gates` compares against the CI config, a Jenkinsfile or a workflow) on a
    working tree with no tracked changes, and refuses a tree that has them. It records each failure
    with its gate, file and rule. It runs alongside Stage 1's research, which reads and doesn't
-   write, and must finish before the spec is written, since the spec records it.
+   write, and must finish before the spec is written, since the spec records it. A survey whose
+   inputs all match one already run, in this worktree or another of the clone, within a day, is
+   reused and printed as `CACHED, not re-run` with the run it came from; `--fresh` runs it again
+   ([the cache](check-cost.md#1-a-result-cache-for-baseline-gatespy-survey)). The gates before the
+   push never reuse it.
 2. **Green means no-op, in one line.** If every gate passes, the survey prints one line saying
    Phase -1 has nothing to do, and the spec's *Pre-existing gate failures* section says
    `None — …`. No branch, no PR, no commit. Phase 0 starts on the task branch as before.
