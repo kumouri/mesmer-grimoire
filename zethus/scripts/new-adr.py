@@ -40,7 +40,9 @@ it exits 2, naming the exclude file and the line to add (``docs-location.py --ex
 The record is then not "somewhere tracked": in local mode the team's copy of the decision is the
 PR body, which states it inline. The capture candidate's pointer is marked local,
 ``local:docs/adr/<id>.md`` (relative to the folder), so a lesson promoted to a shared store never
-names a file other clones don't have. Unset, nothing changes.
+names a file other clones don't have. The folder is a git repo of its own, with no remote (made
+so on first write if it isn't yet), and the record and its index row are committed there. Unset,
+nothing changes.
 
 Exit codes: 0 created · 2 usage error (bad date, empty title, file already exists, nobody to name
 as the decider, a local docs folder git doesn't ignore or that is outside the repo).
@@ -53,8 +55,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    UsageError, DocsRoot, cfg, check_date, docs_root, fill, find_repo_root, load_config,
-    read_template, rel, require_ignored, slugify, today, where_line, write_new,
+    UsageError, DocsRoot, cfg, check_date, commit_local, docs_root, ensure_local_repo, fill,
+    find_repo_root, load_config, read_template, rel, require_ignored, slugify, today, where_line,
+    write_new,
 )
 from _identity import AGENT, RunLog, log_path, require  # noqa: E402
 
@@ -66,6 +69,15 @@ INDEX_HEADER = (
     "| ID | Title | Status | Date |\n"
     "|---|---|---|---|\n"
 )
+
+
+def local_history(where, paths, message, log) -> list[str]:
+    """Phase 3 of docs/local-docs.md: the local folder is its own git repo, and each write is a
+    commit there. Returns the lines to print; none in committed mode."""
+    made = ensure_local_repo(where, log)
+    lines = [made] if made and not made.startswith("the local docs folder is already") else []
+    done = commit_local(where, paths, message, log)
+    return lines + ([done] if done else [])
 
 
 def capture_pointer(where: DocsRoot, repo: Path, path: Path) -> str:
@@ -160,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"deciders: {deciders} ({source})")
         if not args.no_index:
             print(f"indexed in {where_line(where, adr_dir / 'README.md')}")
+        written = [path] + ([] if args.no_index else [adr_dir / "README.md"])
+        for line in local_history(where, written, f"adr: {adr_id} ({args.status}), by new-adr", log):
+            print(line)
         return 0
     except UsageError as exc:
         log(f"new-adr: usage error: {exc}")

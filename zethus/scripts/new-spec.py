@@ -27,7 +27,9 @@ Config (optional; the first Zethus config found, see ``_common.py``): ``spec.dir
 linked worktree the folder is the main checkout's (``docs/local-docs.md``). Before writing, git is
 asked whether it ignores the file: if not, nothing is written and it exits 2, naming the exclude
 file and the line to add (``docs-location.py --exclude`` adds it). The output then reads
-``created .copilot/zethus/docs/specs/<slug>.md (local, not tracked)``. Unset, nothing changes.
+``created .copilot/zethus/docs/specs/<slug>.md (local, not tracked)``. The folder is a git repo of
+its own, with no remote (made so on first write if it isn't yet), and the new spec is committed
+there, so local docs keep history and survive ``git clean -fdx``. Unset, nothing changes.
 
 Exit codes: 0 created · 2 usage error (bad kind or date, empty title, file already exists, nobody
 to name as the owner, a local docs folder git doesn't ignore or that is outside the repo).
@@ -40,12 +42,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    UsageError, cfg, check_date, docs_root, fill, find_repo_root, load_config, read_template,
-    require_ignored, slugify, today, where_line, write_new,
+    UsageError, cfg, check_date, commit_local, docs_root, ensure_local_repo, fill, find_repo_root,
+    load_config, read_template, require_ignored, slugify, today, where_line, write_new,
 )
 from _identity import AGENT, RunLog, log_path, require  # noqa: E402
 
 KINDS = {"full": "spec-full.md", "minimum": "spec-minimum.md"}
+
+
+def local_history(where, paths, message, log) -> list[str]:
+    """Phase 3 of docs/local-docs.md: the local folder is its own git repo, and each write is a
+    commit there. Returns the lines to print; none in committed mode."""
+    made = ensure_local_repo(where, log)
+    lines = [made] if made and not made.startswith("the local docs folder is already") else []
+    done = commit_local(where, paths, message, log)
+    return lines + ([done] if done else [])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -92,6 +103,9 @@ def main(argv: list[str] | None = None) -> int:
         log(f"new-spec: wrote {where_line(where, path)}")
         print(f"created {where_line(where, path)} ({args.kind}, DRAFT)")
         print(f"owner: {owner} ({owner_from}); requested by: {requester} ({requester_from})")
+        for line in local_history(where, [path], f"spec: {path.stem} ({args.kind}, DRAFT), by new-spec",
+                                  log):
+            print(line)
         return 0
     except UsageError as exc:
         log(f"new-spec: usage error: {exc}")

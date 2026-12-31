@@ -437,6 +437,71 @@ def where_line(where: DocsRoot, path: Path) -> str:
     return where.show(path) + (" (local, not tracked)" if where.local else "")
 
 
+def ensure_local_repo(where: DocsRoot, log=None) -> str:
+    """Make the local docs folder a git repo of its own, with no remote (``docs/local-docs.md``,
+    question 5): it then keeps history and survives ``git clean -fdx``. Returns what happened, as
+    one line, or ``""`` in committed mode. Never raises: history is a backup, not a gate."""
+    log = log or (lambda _msg: None)
+    if not where.local:
+        return ""
+    if (where.root / ".git").exists():
+        return "the local docs folder is already a git repo of its own"
+    try:
+        where.root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        log(f"local docs repo: could not create {where.show(where.root)} ({exc})")
+        return f"the local docs folder could not be created ({exc.strerror or exc})"
+    proc = git(where.root, "init", "-q")
+    if proc is None or proc.returncode != 0:
+        why = "git is not available" if proc is None else (proc.stderr.strip() or "git init failed")
+        log(f"local docs repo: git init failed in {where.show(where.root)}: {why}")
+        return f"the local docs folder is not a git repo: {why}"
+    log(f"local docs repo: git init in {where.show(where.root)} (no remote)")
+    return (f"made {where.show(where.root)} a git repo of its own, with no remote, so it keeps "
+            "history and survives git clean -fdx")
+
+
+def commit_local(where: DocsRoot, paths: list[Path] | None, message: str, log=None) -> str:
+    """Commit ``paths`` (``None``: everything) in the local docs repo; return one line saying what
+    happened, or ``""`` when there is no local repo. Fail-open: a commit that can't be made is
+    reported, never raised, since the doc itself is already written.
+
+    The commit uses the person's git identity. Where git has none (a fresh machine), it falls back
+    to ``Zethus`` with an empty email rather than failing: the repo has no remote, so nothing
+    published carries it.
+    """
+    log = log or (lambda _msg: None)
+    if not where.local or not (where.root / ".git").exists():
+        return ""
+    names = (["-A"] if paths is None else
+             ["--", *(Path(os.path.abspath(p)).relative_to(Path(os.path.abspath(where.root)))
+                      .as_posix() for p in paths)])
+    add = git(where.root, "add", *names)
+    if add is None or add.returncode != 0:
+        why = "git is not available" if add is None else add.stderr.strip()
+        log(f"local docs repo: git add failed: {why}")
+        return f"not committed in the local docs repo: {why}"
+    staged = git(where.root, "diff", "--cached", "--quiet")
+    if staged is not None and staged.returncode == 0:
+        log("local docs repo: nothing to commit")
+        return "the local docs repo had nothing new to commit"
+    ident: list[str] = []
+    for key, fallback in (("user.name", "Zethus"), ("user.email", "")):
+        got = git(where.root, "config", "--get", key)
+        if got is None or got.returncode != 0 or not got.stdout.strip():
+            ident += ["-c", f"{key}={fallback}"]
+    proc = git(where.root, *ident, "commit", "-q", "-m", message)
+    if proc is None or proc.returncode != 0:
+        why = "git is not available" if proc is None else (proc.stderr.strip().splitlines()
+                                                          or ["git commit failed"])[-1]
+        log(f"local docs repo: commit failed: {why}")
+        return f"not committed in the local docs repo: {why}"
+    head = git(where.root, "rev-parse", "--short", "HEAD")
+    sha = head.stdout.strip() if head is not None and head.returncode == 0 else "?"
+    log(f"local docs repo: committed {sha}: {message}")
+    return f"committed in the local docs repo ({sha})"
+
+
 HLA_HINT_RE = re.compile(r"high[- ]level architecture|^\s*(?:default stored-procedure disposition"
                          r"|auth strategy)\s*:", re.I | re.M)
 

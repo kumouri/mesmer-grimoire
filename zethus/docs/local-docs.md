@@ -6,7 +6,7 @@
 
 **Requested by:** Ceryce Armstrong · **Signed off:** not yet · **Written by:** Claude Code (AI agent)
 
-> The build is under way, one PR per phase: [Phases](#phases) says which are in review, and
+> The build is under way, one PR per phase: [Phases](#phases) says which are merged and which in review, and
 > [As built](#as-built) lists each deviation. Every fact below is cited at commit `b04960d` (the tip of
 > `develop` when this was written). Where local docs live, and all ten
 > [open questions](#open-questions), are decided: Ceryce's rulings, 2026-12-29, are under
@@ -271,10 +271,10 @@ phase logs what it builds, in the script's run log.
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0, in review (PR #102) | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
-| 1, in review (PR #103) | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
+| 0, merged (PR #102) | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
+| 1, merged (PR #103) | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
 | 2, in review (PR #105) | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
-| 3 | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
+| 3, in review (PR #106) | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -334,6 +334,21 @@ that path when asked, or start the session with `--add-dir` naming the main chec
   on the body file before asking to open the PR.
 - **Phase 2.** `baseline-gates scope`'s log says the spec directory is exempt from nothing in local
   mode. Without the key its log line is unchanged.
+- **Phase 3.** `new-spec` and `new-adr` also make the folder its own repo on their first write if
+  it isn't one yet, not only `--exclude`. Where `.copilot/` was already excluded by the README's
+  recipe, nothing ever asks for `--exclude`, and the folder would otherwise never get history.
+- **Phase 3.** The phase-end commit is `docs-location.py --commit "<message>"` (everything in the
+  folder). `implement-phase` step 6 runs it, and with nothing new it says so and exits 0.
+- **Phase 3.** The commits use the person's git identity. Where git has none, they use `Zethus`
+  with an empty email instead of failing. The repo has no remote, so nothing published carries it.
+- **Phase 3.** A commit that can't be made (a signing key that isn't available, say) is reported
+  in one line, and the doc stays written, because history is a backup, not a gate. `--commit` is
+  the exception: there a failed commit is exit 2, since committing is its whole job.
+- **Phase 3, noticed.** `git clean -fdx` still deletes the per-repo `.copilot/zethus.config.json`
+  that sits beside the folder: it is ignored and untracked, and it is not inside the folder's repo.
+  The specs and ADRs survive, but `docs.localDir` reads as unset until that file is written again,
+  and in the meantime `new-spec` would write to the committed tree. Not changed here, because the
+  config's path is the kit's, not this spec's.
 - **Phase 0.** The tracked lines it lists come from `git grep` for `<spec.dir>/` and `<adr.dir>/`.
   That is an upper bound on what `--local-leaks` will flag, since that check reads only the lines a
   branch adds and looks for the names of docs that are actually local.
