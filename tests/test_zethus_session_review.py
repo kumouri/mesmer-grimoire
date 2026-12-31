@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -37,10 +39,100 @@ MARKER_RE = re.compile("|".join(("zzaskmarker", "zzsaymarker", "zzcommandmarker"
                                  "zzusernamemarker", "zzhostmarker", "zzurlmarker", "zzmcpmarker", "lookup_thing",
                                  "zzmodelmarker", "zzoldmarker", "zznewmarker")), re.I)
 START = 1_790_000_000.0     # an arbitrary moment; dates are compared through the same conversion
+# Each of these moves a store's root away from the fake home. Every test, and every subprocess a test
+# starts, drops them, so no run of this suite can see the sessions of the machine it runs on.
+STORE_ROOT_VARS = ("COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "APPDATA")
 
 
 def iso(seconds: float) -> str:
     return dt.datetime.fromtimestamp(START + seconds, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def claude_2_1_358(w: dict[str, str]) -> list[dict]:
+    """A Claude Code 2.1.358 session, row for row in the shape a throwaway session wrote on
+    2026-12-30 (zethus/docs/session-review-guarantee.md, *Where sessions live*): an invented task that
+    writes a file, runs a command that fails, reads the file, edits it, runs a command that passes,
+    starts one in the background and replies. Every string comes from ``w``, so the canary can fill
+    each one with a marker. The many bookkeeping rows a 2.1.358 session writes carry text too (the
+    prompt again, tool inputs, the request blobs), and none of them is an ask or an action."""
+    sid, v = w["sid"], "2.1.358"
+    meta = {"sessionId": sid, "cwd": w["path"], "gitBranch": w["branch"], "version": v, "userType": "external",
+            "entrypoint": "sdk-cli", "isSidechain": False, "dataFlowOn": True}
+    t = [0.0]
+
+    def at(gap: float = 1.0) -> str:
+        t[0] += gap
+        return iso(t[0])
+
+    def book(type_: str, **kw) -> dict:
+        return {"type": type_, "sessionId": sid, **kw}
+
+    def assistant(content: list, stop: str, **kw) -> dict:
+        return {**meta, "type": "assistant", "timestamp": at(), "uuid": w["sid"], "requestId": w["sid"],
+                "requestedModel": w["model"], "effort": "medium", "madeBy": "model",
+                "message": {"model": w["model"], "id": w["sid"], "type": "message", "role": "assistant",
+                            "content": content, "stop_reason": stop, "usage": {"input_tokens": 2}}, **kw}
+
+    def result(call: str, content: str, use_result: object, is_error: bool | None = None) -> dict:
+        block = {"type": "tool_result", "tool_use_id": call, "content": content}
+        if is_error is not None:
+            block["is_error"] = is_error
+        return {**meta, "type": "user", "timestamp": at(), "promptId": sid, "message": {"role": "user", "content": [block]},
+                "toolUseResult": use_result, "sourceToolAssistantUUID": sid,
+                "permissionDecision": {"decision": "accept", "source": "config"}}
+
+    def call(call_id: str, name: str, args: dict, thinking: bool = False) -> list[dict]:
+        rows = [book("api-request-blob", hash=sid, message={"role": "system", "content": [{"type": "text", "text": w["say"]}]}),
+                book("api-request", timestamp=at(0), id=sid, querySource=w["model"], params={"model": w["model"]}),
+                book("call-started", timestamp=at(0), toolUseId=call_id, name=name, input=args, promptUuid=sid),
+                book("tools-used", tools=[name]), book("data-flow-records", v=1, records=[{"tool": name, "path": w["path"]}])]
+        if thinking:
+            rows.append(assistant([{"type": "thinking", "thinking": w["say"], "signature": w["sid"]}], "tool_use",
+                                  thinkingDurationMs=40))
+        tool = {"type": "tool_use", "id": call_id, "name": name, "input": args, "caller": {"type": "direct"}}
+        rows.append(assistant([tool], "tool_use", wireToolInputs={call_id: args}, toolInputStreamMs=200))
+        return rows
+
+    file = f"{w['path']}/{w['file']}"
+    rows = [book("session-owner", accountUuid=w["user"], organizationUuid=w["host"], via="oauth"),
+            book("derived-from", v=1, sessions=[w["sid"]]), book("api-request-route", provider=w["host"], credential=w["user"]),
+            book("queue-operation", operation="enqueue", timestamp=at(), content=w["ask"]),
+            book("queue-operation", operation="dequeue", timestamp=at(0)),
+            {**meta, "type": "user", "timestamp": at(0), "promptId": sid, "message": {"role": "user", "content": w["ask"]},
+             "permissionMode": "acceptEdits", "promptSource": "sdk", "turnOrigin": "sdk", "rowSource": "local",
+             "turnPosition": {"promptIndex": 0, "turnIndex": 1}},
+            {**meta, "type": "attachment", "timestamp": at(0), "attachment": {"type": "hook", "content": w["say"]},
+             "rendered": w["title"], "renderedRole": "user"},
+            book("api-request-shape", version=v, timestamp=at(0), shape={"tools": [w["tool"]]}, shapeHash=sid),
+            book("api-request-blob", hash=sid, message={"role": "user", "content": [{"type": "text", "text": w["ask"]}]}),
+            book("last-prompt", lastPrompt=w["ask"], leafUuid=sid), book("atis-latch", atis=w["host"])]
+    rows += call("w1", "Write", {"file_path": file, "content": w["new"]}, thinking=True)
+    rows.append(result("w1", f"File created successfully at: {file}",
+                       {"type": "create", "filePath": file, "content": w["new"], "structuredPatch": []}))
+    rows.append({**meta, "type": "attachment", "timestamp": at(0), "attachment": {"type": "edited", "path": file}})
+    rows += call("b1", "Bash", {"command": f"{w['command']} --fail", "description": w["say"]})
+    rows.append(result("b1", f"Exit code 3\n{w['error']}", f"Error: Exit code 3\n{w['error']}", True))
+    rows += call("r1", "Read", {"file_path": file}, thinking=True)
+    rows.append(result("r1", w["new"], {"type": "text", "file": {"filePath": file, "content": w["new"]}}))
+    rows += call("e1", "Edit", {"replace_all": False, "file_path": file, "old_string": w["new"], "new_string": w["old"]})
+    rows.append(result("e1", f"The file {file} has been updated.",
+                       {"filePath": file, "oldString": w["new"], "newString": w["old"], "originalFile": w["new"]}))
+    rows += call("b2", "Bash", {"command": f"{w['command']} --pass", "description": w["say"]})
+    rows.append(result("b2", w["say"], {"stdout": w["say"], "stderr": "", "interrupted": False}, False))
+    rows += call("b3", "Bash", {"command": f"{w['command']} &", "description": w["say"]}, thinking=True)
+    rows.append(result("b3", w["say"], {"stdout": w["say"], "stderr": "", "interrupted": False}, False))
+    rows.append(assistant([{"type": "thinking", "thinking": w["say"], "signature": sid}], "end_turn"))
+    rows.append(assistant([{"type": "text", "text": f"Done. {w['say']}"}], "end_turn"))
+    rows += [book("last-prompt", lastPrompt=w["ask"], leafUuid=sid),
+             book("cost-state", totalCostUSD=0.004, totalDuration=16750, startTime=START * 1000,
+                  modelUsage={w["model"]: {"inputTokens": 14}})]
+    return rows
+
+
+INVENTED = {"sid": "0e1f2a3b-0000-4000-8000-000000000001", "path": "/tmp/fruit-task", "branch": "HEAD",
+            "model": "a-model", "user": "u-1", "host": "h-1", "tool": "Write", "ask": "Write fruit.txt, then edit it.",
+            "say": "Working on it.", "title": "Fruit task", "file": "fruit.txt", "new": "apple\nbanana\n",
+            "old": "apple\nblueberry\n", "command": "python fruit.py", "error": "it failed on purpose"}
 
 
 class Cop:
@@ -91,7 +183,7 @@ class Store(FakeHome):
         patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for var in ("COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "APPDATA"):
+        for var in STORE_ROOT_VARS:
             os.environ.pop(var, None)
         self.out = Path(self._tmp.name) / "out"
         self.out.mkdir()
@@ -268,6 +360,19 @@ class Adapters(Store):
         self.assertEqual(ex.actions[0].outcome, mod.FAILED)
         self.assertEqual(ex.actions[1].outcome, mod.OK)
         self.assertEqual(ex.ended, mod.INTERRUPTED)
+
+    def test_claude_code_2_1_358_is_read_and_its_bookkeeping_rows_are_not_asks_or_actions(self):
+        """F26: the current Claude Code format, from a throwaway session's shape, reads as read."""
+        self.write_claude(claude_2_1_358(INVENTED))
+        session = self.only_session("claude-code")
+        self.assertEqual(session.reading, mod.READ_OK)
+        self.assertEqual(len(session.exchanges), 1, "the queued prompt, the blobs and last-prompt are not asks")
+        ex = session.exchanges[0]
+        self.assertEqual([a.category for a in ex.actions], [mod.EDIT, mod.SHELL, mod.READ, mod.EDIT, mod.SHELL, mod.SHELL])
+        self.assertEqual([a.outcome for a in ex.actions], [mod.OK, mod.FAILED, mod.OK, mod.OK, mod.OK, mod.OK])
+        self.assertEqual(ex.ended, mod.REPLY)
+        self.assertGreater(session.seconds, 0)
+        self.assertEqual(mod.host_version(mod.discover(["claude-code"], {})[0]), "2.1.358")
 
     def test_claude_subagent_logs_are_not_sessions(self):
         self.write_claude(self.claude_rows())
@@ -651,6 +756,94 @@ class Unreadable(Store):
         self.assertIsNone(MARKER_RE.search(repr(session)))
 
 
+class NoExchanges(Store):
+    """A well-formed session with no exchanges is *no exchanges* in every store, and never *could not
+    read*; content no reader knows still is. Before 2026-12-30 a file with no recognised row, which
+    includes an empty one and a VS Code chat opened and never used, counted as could not read."""
+
+    def write(self, store: str, body: str, name: str = "s") -> None:
+        self.count += 1
+        n = self.count
+        home = self.home
+        target = {
+            "copilot-cli": self.copilot / "session-state" / f"{name}{n}" / "events.jsonl",
+            "jetbrains": self.copilot / "jb" / f"{name}{n}" / "partition-1.jsonl",
+            "vscode-json": home / ".config" / "Code" / "User" / "workspaceStorage" / f"w{n}" / "chatSessions" / f"{name}.json",
+            "vscode-jsonl": home / ".config" / "Code" / "User" / "workspaceStorage" / f"w{n}" / "chatSessions" / f"{name}.jsonl",
+            "claude-code": home / ".claude" / "projects" / f"p{n}" / f"{name}.jsonl",
+            "codex": home / ".codex" / "sessions" / "2026" / "12" / "30" / f"rollout-2026-12-30T00-00-0{n}-{name}.jsonl",
+        }[store]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+
+    def reading(self, store: str) -> str:
+        found = mod.discover([store.split("-json")[0] if store.startswith("vscode") else store], {})
+        self.assertEqual(len(found), 1, store)
+        return mod.read_session(found[0], 1, 600)[0].reading
+
+    @staticmethod
+    def lines(*rows: dict) -> str:
+        return "".join(json.dumps(r) + "\n" for r in rows)
+
+    VSCODE_EMPTY = {"version": 3, "sessionId": "s", "creationDate": START * 1000, "requests": []}
+    # Each store's no-exchange shapes: a blank file, and the rows a session writes before its first ask.
+    EMPTY = {
+        "copilot-cli": ["", "\n\n", lines.__func__(
+            {"type": "session.start", "timestamp": iso(0), "data": {"copilotVersion": "1.0.1"}})],
+        "jetbrains": ["", lines.__func__({"type": "partition.created", "timestamp": iso(0), "data": {}})],
+        "vscode-json": ["", json.dumps(VSCODE_EMPTY)],
+        "vscode-jsonl": ["", lines.__func__({"kind": 0, "v": VSCODE_EMPTY})],
+        "claude-code": ["", lines.__func__({"type": "last-prompt", "sessionId": "s"},
+                                           {"type": "queue-operation", "sessionId": "s", "operation": "dequeue"})],
+        "codex": ["", lines.__func__({"timestamp": iso(0), "type": "session_meta", "payload": {"id": "x"}},
+                                     {"timestamp": iso(0), "type": "turn_context", "payload": {"cwd": "/x"}})],
+    }
+    # And what none of them can read: text that isn't JSON, and JSON in no shape the reader knows.
+    BROKEN = {
+        "copilot-cli": ["not a session\n", lines.__func__({"type": "brand.new.event", "data": {}})],
+        "jetbrains": ["not a session\n", lines.__func__({"type": "brand.new.event", "data": {}})],
+        "vscode-json": ['{"requests": [', json.dumps({"version": 3})],
+        "vscode-jsonl": ["not a session\n", lines.__func__({"kind": 2, "k": ["requests"], "v": []})],
+        "claude-code": ["not a session\n", lines.__func__({"kind": "brand-new", "body": {}})],
+        "codex": ["not a session\n", lines.__func__({"timestamp": iso(0), "type": "brand_new", "payload": {}})],
+    }
+
+    def check(self, table: dict, expected: str) -> None:
+        for store, bodies in table.items():
+            for i, body in enumerate(bodies):
+                with self.subTest(store=store, case=i):
+                    for path in (self.copilot / "session-state", self.copilot / "jb", self.home / ".config",
+                                 self.home / ".claude" / "projects", self.home / ".codex" / "sessions"):
+                        shutil.rmtree(path, ignore_errors=True)
+                    self.write(store, body)
+                    self.assertEqual(self.reading(store), expected)
+
+    def test_a_session_with_no_exchanges_is_no_exchanges_in_every_store(self):
+        self.check(self.EMPTY, mod.READ_EMPTY)
+
+    def test_content_no_reader_knows_is_still_could_not_read_in_every_store(self):
+        self.check(self.BROKEN, mod.READ_NONE)
+
+    def test_the_first_line_counts_them_as_no_exchanges_not_unread(self):
+        self.copilot_session(Cop().ask("fix it").say("ok"), age=30)
+        self.write("vscode-json", json.dumps(self.VSCODE_EMPTY))
+        self.write("copilot-cli", "")
+        self.write("codex", "garbage\n")
+        code, _ = self.scan_all()
+        self.assertEqual(code, 0)
+        text = self.text()
+        self.assertEqual(text.splitlines()[0], "4 sessions: read 1, partly read 0, could not read 1, no exchanges 2. "
+                                               "Not fully read: 25%.")
+        self.assertIn("No exchanges found, so nothing was checked: Session", text)
+
+    def test_the_list_shows_a_never_used_chat_with_no_exchanges_not_as_could_not_read(self):
+        self.write("vscode-json", json.dumps(self.VSCODE_EMPTY))
+        code, out = run(mod, "list")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("(could not read)", out)
+        self.assertRegex(out, r"\s0  vscode")
+
+
 # ------------------------------------------------------------------------------- selection
 
 class Selection(Store):
@@ -927,6 +1120,12 @@ class Canary(Store):
         claude = self.home / ".claude" / "projects" / ("-srv-" + MARKERS["repo"])
         claude.mkdir(parents=True)
         (claude / (MARKERS["sid"] + ".jsonl")).write_text("\n".join(map(json.dumps, canary_rows_claude())), encoding="utf-8")
+        current = self.home / ".claude" / "projects" / ("-srv-" + MARKERS["repo"] + "-current")
+        current.mkdir(parents=True)
+        (current / (MARKERS["sid"] + ".jsonl")).write_text("\n".join(map(json.dumps, claude_2_1_358(MARKERS))),
+                                                           encoding="utf-8")
+        self.log = Path(self._tmp.name) / "logs" / "session-review.log"
+        os.environ["ZETHUS_SESSION_REVIEW_LOG"] = str(self.log)
         codex = self.home / ".codex" / "sessions" / "2026" / "11" / "06"
         codex.mkdir(parents=True)
         (codex / f"rollout-x-{MARKERS['sid']}.jsonl").write_text("\n".join(map(json.dumps, canary_rows_codex())), encoding="utf-8")
@@ -946,7 +1145,7 @@ class Canary(Store):
         everything = "\n".join(b.decode("utf-8", "replace") + " " + name for name, (b, _) in self.tree().items())
         for key, value in MARKERS.items():
             self.assertIn(value, everything, key)
-        self.assertEqual(len(mod.discover(None, {})), 5)
+        self.assertEqual(len(mod.discover(None, {})), 6)
 
     def test_no_marker_reaches_the_report_or_the_scan_output(self):
         code, out = self.scan_all()
@@ -954,8 +1153,9 @@ class Canary(Store):
         text = self.text()
         self.assertEqual(MARKER_RE.findall(text), [])
         self.assertEqual(MARKER_RE.findall(out), [])
-        self.assertIn("Sessions selected: 5.", text, "every adapter fed this report")
-        self.assertIn("Read: 5. Partly read: 0. Could not read: 0.", text)
+        self.assertIn("Sessions selected: 6.", text, "every adapter fed this report")
+        self.assertIn("Read: 6. Partly read: 0. Could not read: 0.", text)
+        self.assertTrue(text.startswith("6 sessions: read 6, partly read 0, could not read 0, no exchanges 0."))
         self.assertIn("Read with a format that was not checked on a real session: Session", text)
         self.assertRegex(text, r"Actions: shell [1-9]")
         self.assertRegex(text, r"other [1-9]\d*\.", "the tool is reported, only as a category")
@@ -974,30 +1174,56 @@ class Canary(Store):
             session, title = mod.read_session(candidate, 1, 600)
             self.assertEqual(MARKER_RE.findall(repr(session)), [], candidate.store.name)
 
-    def test_it_writes_one_file_and_changes_nothing_else(self):
+    def test_it_writes_the_report_and_its_checked_log_and_changes_nothing_else(self):
         before = self.tree()
         code, _ = self.scan_all()
         self.assertEqual(code, 0)
         after = self.tree()
-        self.assertEqual(set(after) - set(before), {str(self.report.relative_to(Path(self._tmp.name)))})
+        root = Path(self._tmp.name)
+        self.assertEqual(set(after) - set(before),
+                         {str(self.report.relative_to(root)), str(self.log.relative_to(root))})
         for name, value in before.items():
             self.assertEqual(after[name], value, "a session file changed")
 
-    def test_only_the_report_file_holds_report_text_and_no_marker_in_any_new_file(self):
+    def test_no_marker_in_any_new_file_and_every_log_line_passes_its_check(self):
         before = set(self.tree())
         self.scan("--select", "all")
+        self.assertEqual(run(mod, "census")[0], 0)
+        self.scan("--select", "all", "--max-sessions", "1")
         new = set(self.tree()) - before
-        self.assertEqual(len(new), 1)
+        self.assertEqual(len(new), 2, "the report and the run log")
         for name in new:
             body = (Path(self._tmp.name) / name).read_text(encoding="ascii")
             self.assertEqual(MARKER_RE.findall(body), [])
+        lines = self.log.read_text(encoding="ascii").splitlines()
+        self.assertIn("session-review: refused R1 too many sessions", "\n".join(lines))
+        allowed = mod.log_vocabulary()
+        for line in lines:
+            m = re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3} \[\d{8}T\d{6}\.\d{3}-\d+\] (.*)", line)
+            self.assertIsNotNone(m, line)
+            self.assertIsNotNone(allowed.fullmatch(m.group(1)), line)
+
+    def test_the_census_prints_counts_and_versions_and_no_marker(self):
+        before = self.tree()
+        code, out = run(mod, "census")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(MARKER_RE.findall(out), [])
+        self.assertIn("| claude-code | projects jsonl | 2.1.358 | 1 |", out)
+        self.assertIn("| claude-code | projects jsonl | not recorded | 1 |", out, "a marker is not a version")
+        self.assertIn("| copilot-cli | session-state events | not recorded | 1 |", out)
+        rows = [ln for ln in out.splitlines() if ln.startswith("| ") and not ln.startswith("| Store")]
+        self.assertEqual(sum(int(r.split(" | ")[3]) for r in rows), 6)
+        self.assertEqual(set(self.tree()) - set(before), {str(self.log.relative_to(Path(self._tmp.name)))})
 
     def test_the_list_may_show_a_title_and_it_stays_on_screen(self):
         before = self.tree()
         code, out = run(mod, "list")
         self.assertEqual(code, 0)
         self.assertIn(MARKERS["title"], out, "the list is where a title belongs")
-        self.assertEqual(self.tree(), before, "listing writes nothing")
+        after = self.tree()
+        after.pop(str(self.log.relative_to(Path(self._tmp.name))))
+        self.assertEqual(after, before, "listing writes nothing but its log line")
+        self.assertEqual(MARKER_RE.findall(self.log.read_text(encoding="ascii")), [], "and no title goes there")
 
     def test_no_date_leaves_no_date(self):
         code, _ = self.scan_all("--no-date")
@@ -1130,20 +1356,75 @@ class Shape(Store):
         code, out = self.scan_all()
         self.assertEqual(code, 0, out)
         text = self.text()
-        self.assertLessEqual(text.count("\n"), mod.DEFAULTS["maxReportLines"])
+        body, appendix = mod.report_lines(text)
+        self.assertLessEqual(body, mod.DEFAULTS["maxReportLines"])
         self.assertLessEqual(max(len(ln) for ln in text.splitlines()), mod.WIDTH)
         fired = sum(f"### {p.name}" in text or f"{p.name}: count" in text for p in mod.PATTERNS)
         self.assertEqual(fired, len(mod.PATTERNS), "every pattern fired on this fixture")
+        self.assert_every_definition(text)
+        self.assertNotIn("Shortened to fit", text)
 
-    def test_a_tight_line_limit_shortens_lowest_counts_first_and_says_so(self):
+    def assert_every_definition(self, text: str) -> None:
+        """F27: every fired pattern's definition is in the appendix, whole, after the findings."""
+        tail = text[text.index(mod.TEMPLATES["h_defs"]):]
+        for p in mod.PATTERNS:
+            self.assertIn("\n".join((f"### {p.name} ({p.kind})", *p.what, *p.read)), tail, p.key)
+
+    def test_a_tight_line_limit_cuts_detail_rows_only_and_says_so_first(self):
         self.copilot_session(self.fire_everything(), age=1)
         self.copilot_session(self.fire_everything(), age=2)
         code, out = self.scan_all("--max-lines", "50")
         self.assertEqual(code, 0, out)
         text = self.text()
-        self.assertLessEqual(text.count("\n"), 50)
-        self.assertRegex(text, r"Shortened to fit: \d+ patterns")
+        body, appendix = mod.report_lines(text)
+        self.assertLessEqual(body, 50)
+        self.assertGreater(appendix, 50, "the limit doesn't count the definitions")
+        top = text.splitlines()[:4]
+        self.assertRegex(top[1], r"^Shortened to fit 50 lines: \d+ findings lost their session lists or breakdowns\.$")
+        self.assertRegex("\n".join(top), r"--max-lines \d+ shows the whole report\.")
         self.assertRegex(text, r"[A-Z][\w ,-]+: count \d+\. Sessions: Session 1")
+        self.assert_every_definition(text)
+        whole = int(re.search(r"--max-lines (\d+) shows", text).group(1))
+        self.assertEqual(self.scan("--select", "all", "--output", str(self.out / "whole.md"), "--max-lines", str(whole))[0], 0)
+        self.assertNotIn("Shortened", (self.out / "whole.md").read_text(encoding="ascii"), "that number is enough")
+
+    def test_the_cuts_go_to_counts_and_then_to_the_session_lists_before_refusing(self):
+        for i in range(40):
+            self.copilot_session(self.fire_everything() if i % 2 else "garbage\n", age=i + 1)
+        code, out = self.scan_all("--max-lines", "46", "--max-sessions", "40")
+        self.assertEqual(code, 0, out)
+        text = self.text()
+        self.assertIn("Shortened to fit 46 lines: the session table and session lists became counts.", text)
+        self.assertIn("Could not read, so their failures are unknown, not zero: 20 sessions.", text)
+        self.assertRegex(text, r"\nLong stall: count \d+\.\n")
+        self.assert_every_definition(text)
+
+    def test_the_share_comes_first_and_says_which_way_it_leans(self):
+        for i in range(4):
+            self.copilot_session("garbage\n" if i < 3 else Cop().ask("fix it").say("ok").text(), age=i + 1)
+        self.scan_all()
+        first, second = self.text().splitlines()[:2]
+        self.assertEqual(first, "4 sessions: read 1, partly read 0, could not read 3, no exchanges 0. "
+                                "Not fully read: 75%.")
+        self.assertEqual(second, mod.TEMPLATES["skew_new"])
+
+    def test_the_lean_toward_the_oldest_is_said_too_and_a_balanced_one_is_not(self):
+        for i in range(4):
+            self.copilot_session("garbage\n" if i == 3 else Cop().ask("fix it").say("ok").text(), age=i + 1)
+        self.scan_all()
+        self.assertEqual(self.text().splitlines()[1], mod.TEMPLATES["skew_old"])
+        for i in range(4, 6):
+            self.copilot_session("garbage\n" if i == 4 else Cop().ask("fix it").say("ok").text(), age=-i)
+        self.assertEqual(self.scan("--select", "all", "--output", str(self.out / "b.md"))[0], 0)
+        lines = (self.out / "b.md").read_text(encoding="ascii").splitlines()
+        self.assertTrue(lines[0].startswith("6 sessions:"), lines[0])
+        self.assertEqual(lines[1], "", "one unread at each end leans neither way")
+
+    def test_a_share_rounds_away_from_nothing_and_everything(self):
+        self.assertEqual(mod._pct(1, 400), "1%")
+        self.assertEqual(mod._pct(399, 400), "99%")
+        self.assertEqual(mod._pct(141, 378), "37%")
+        self.assertEqual(mod._pct(0, 0), "0%")
 
     def test_a_limit_too_small_refuses_rather_than_cutting(self):
         self.copilot_session(self.fire_everything())
@@ -1185,6 +1466,160 @@ class Shape(Store):
         self.assertEqual(mod._duration(90000), "1d 1h 0m")
 
 
+# ------------------------------------------------------------------------------- refusals and the log
+
+def streams(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = mod.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class Refusals(Store):
+    """check-cost.md §2: a refusal has a code, reaches both streams, and is logged in fixed words."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = Path(self._tmp.name) / "session-review.log"
+        os.environ["ZETHUS_SESSION_REVIEW_LOG"] = str(self.log)
+
+    def logged(self) -> list[str]:
+        return [re.sub(r"^\S+ \[\S+\] ", "", ln) for ln in self.log.read_text(encoding="ascii").splitlines()]
+
+    def thirty_one(self) -> None:
+        for i in range(31):
+            self.copilot_session(Cop().ask("fix it").say("ok"), age=i + 1)
+
+    def test_a_scan_of_31_over_the_default_limit_says_R1_on_both_streams_and_in_the_log(self):
+        self.thirty_one()
+        code, out, err = streams("scan", "--select", "all", "--output", str(self.report))
+        self.assertEqual(code, 1)
+        for stream in (out, err):
+            self.assertIn("session-review: refused (R1): 31 sessions selected, over the limit of 30. "
+                          "Pass --max-sessions 31", stream)
+        self.assertFalse(self.report.exists())
+        self.assertEqual(self.logged(), [
+            "session-review: start mode=scan",
+            "session-review: limits listLimit=30 maxSessions=30 maxReportLines=90 maxTableRows=12 stallMinutes=10",
+            "session-review: found 31 sessions", "session-review: selected 31 sessions",
+            "session-review: refused R1 too many sessions"] + [self.logged()[-1]])
+        self.assertRegex(self.logged()[-1], r"^session-review: exit 1 in \d+\.\d{3}s$")
+        code, out, _ = streams("scan", "--select", "all", "--output", str(self.report), "--max-sessions", "31")
+        self.assertEqual(code, 0, out)
+        self.assertIn("session-review: read 31, partly read 0, could not read 0, no exchanges 0", self.logged())
+        self.assertIn("session-review: report written", self.logged())
+
+    def test_the_list_footer_names_the_flag_each_command_takes(self):
+        self.thirty_one()
+        code, out, _ = streams("list")
+        self.assertEqual(code, 0)
+        self.assertIn("1 older session(s) not shown; raise --limit to list them.", out)
+        self.assertIn("31 sessions in all, over scan's limit of 30: to scan every one, pass --select all "
+                      "--max-sessions 31 to scan.", out)
+
+    def test_scan_limit_is_a_usage_error_that_names_max_sessions(self):
+        self.thirty_one()
+        code, out, err = streams("scan", "--select", "all", "--limit", "31", "--output", str(self.report))
+        self.assertEqual(code, 2, "a usage error, as before")
+        for stream in (out, err):
+            self.assertIn("scan takes --max-sessions, not --limit", stream)
+            self.assertIn("Pass --max-sessions 31.", stream)
+        self.assertIn("session-review: usage error", self.logged())
+
+    def test_an_argparse_usage_error_reaches_both_streams_and_the_log(self):
+        with self.assertRaises(SystemExit) as caught:
+            streams("scan", "--no-such-flag")
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("session-review: usage error", self.logged())
+        self.assertRegex(self.logged()[-1], r"^session-review: exit 2 in ")
+
+    def test_every_refusal_has_its_code(self):
+        self.copilot_session(Cop().ask("fix it").say("ok"))
+        repo = Path(self._tmp.name) / "repo"
+        (repo / ".git").mkdir(parents=True)
+        self.report.write_text("mine", encoding="utf-8")
+        cases = {"R3": ("--output", str(repo / "r.md")), "R4": ("--output", str(self.report)),
+                 "R8": ("--output", str(self.out / "nope" / "r.md"))}
+        for code_, extra in cases.items():
+            code, out, err = streams("scan", "--select", "all", *extra)
+            self.assertEqual(code, 1, code_)
+            self.assertIn(f"refused ({code_}):", out)
+            self.assertIn(f"refused ({code_}):", err)
+            self.assertIn(f"session-review: refused {code_} {mod.REFUSALS[code_]}", self.logged())
+        key = re.search(r"Listing key: (\w+)", streams("list")[1]).group(1)
+        self.copilot_session(Cop().ask("new"), age=-5)
+        code, out, _ = streams("scan", "--select", "1", "--listing", key, "--output", str(self.out / "a.md"))
+        self.assertEqual(code, 1)
+        self.assertIn("refused (R5):", out)
+        code, out, _ = streams("scan", "--select", "all", "--output", str(self.out / "b.md"), "--max-lines", "5")
+        self.assertEqual(code, 1)
+        self.assertIn("refused (R2):", out)
+        self.assertIn("Pass --max-lines", out)
+        real = mod.render
+        with mock.patch.object(mod, "render", lambda *a, **k: real(*a, **k) + MARKERS["ask"] + "\n"):
+            code, out, _ = streams("scan", "--select", "all", "--output", str(self.out / "c.md"))
+        self.assertEqual(code, 1)
+        self.assertIn("refused (R6):", out)
+        self.assertEqual(MARKER_RE.findall(out + self.log.read_text(encoding="ascii")), [])
+
+    def test_an_internal_error_names_its_type_and_line_and_never_its_message(self):
+        self.copilot_session(Cop().ask("fix it").say("ok"))
+
+        class Odd(KeyError):
+            """Not a built-in: it is reported as the built-in it derives from."""
+        source = (SCRIPTS / "session-review.py").read_text(encoding="utf-8").splitlines()
+        line = next(i for i, ln in enumerate(source, 1) if ln.strip().startswith("text = render("))
+        for raised, name in ((ValueError(MARKERS["error"]), "ValueError"), (Odd(MARKERS["error"]), "KeyError")):
+            with mock.patch.object(mod, "render", side_effect=raised):
+                code, out, err = streams("scan", "--select", "all", "--output", str(self.report))
+            self.assertEqual(code, 1)
+            for stream in (out, err):
+                self.assertIn(f"refused (R7): stopped on an internal error, {name} at line {line} of "
+                              "session-review.py.", stream)
+                self.assertEqual(MARKER_RE.findall(stream), [])
+                self.assertNotIn("Traceback", stream)
+            self.assertIn(f"session-review: internal error {name} at line {line}", self.logged())
+            self.assertIn("session-review: refused R7 internal error", self.logged())
+            self.assertFalse(self.report.exists())
+
+    def test_a_log_line_with_text_in_it_is_refused_and_replaced(self):
+        log = mod.ReviewLog()
+        log("found", n=MARKERS["title"])
+        log("start", mode="scan; " + MARKERS["path"])
+        log("found", n=3)
+        log.finish(0)
+        lines = self.logged()
+        self.assertEqual(lines[:3], [mod.LOG_TEMPLATES["unlogged"]] * 2 + ["session-review: found 3 sessions"])
+        self.assertEqual(MARKER_RE.findall(self.log.read_text(encoding="ascii")), [])
+
+    def test_the_log_turns_off(self):
+        os.environ["ZETHUS_SESSION_REVIEW_LOG"] = "off"
+        self.copilot_session(Cop().ask("fix it").say("ok"))
+        self.assertEqual(streams("list")[0], 0)
+        self.assertFalse(self.log.exists())
+
+    def test_the_census_counts_layouts_and_reads_no_text(self):
+        self.copilot_session(Cop().row("session.start", {"copilotVersion": "1.0.130-18"}).ask("fix it").say("ok"), age=1)
+        history = self.copilot / "history-session-state"
+        history.mkdir(parents=True)
+        for n in range(3):
+            path = history / f"h{n}.json"
+            path.write_text(json.dumps({"sessionId": "x", "chatMessages": [{"text": "OLD ZZASKMARKER"}]}), encoding="utf-8")
+            os.utime(path, (START - 100 - n, START - 100 - n))
+        code, out, _ = streams("census")
+        self.assertEqual(code, 0, out)
+        self.assertIn("| copilot-cli | session-state events | 1.0.130-18 | 1 | 1 to 1 | 1 | 0 | 0 | 0 |", out)
+        self.assertIn("| copilot-cli | history json | not recorded | 3 | 2 to 4 | 0 | 0 | 3 | 0 |", out)
+        self.assertEqual(MARKER_RE.findall(out), [])
+        self.assertIn("session-review: census of 4 sessions in 2 rows", self.logged())
+
+    def test_a_version_is_only_ever_digits(self):
+        for value, shown in (("2.1.358", "2.1.358"), (3, "3"), ("1.0.108-1", "1.0.108-1"), ("v2 beta", None),
+                             ("2.1.358 " + MARKERS["host"], None), (True, None)):
+            self.assertEqual(mod._version_in({"version": value}), shown, value)
+        self.assertEqual(mod._version_in({"payload": {"cli_version": "0.159.2"}}), "0.159.2")
+
+
 # ------------------------------------------------------------------------------- the kit
 
 class Script(unittest.TestCase):
@@ -1196,8 +1631,8 @@ class Script(unittest.TestCase):
                 names |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom):
                 names.add((node.module or "").split(".")[0])
-        allowed = {"__future__", "argparse", "collections", "dataclasses", "datetime", "hashlib", "json", "os", "pathlib",
-                   "re", "sys", "_common"}
+        allowed = {"__future__", "argparse", "builtins", "collections", "dataclasses", "datetime", "hashlib", "json",
+                   "os", "pathlib", "re", "sys", "traceback", "_common"}
         self.assertEqual(names - allowed, set())
 
     def test_the_only_write_mode_open_is_the_report(self):
@@ -1217,7 +1652,8 @@ class Script(unittest.TestCase):
                 shutil.copyfile(SCRIPTS / name, kit / name)
             home = Path(tmp) / "home"
             home.mkdir()
-            env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+            env = {k: v for k, v in os.environ.items() if k not in STORE_ROOT_VARS}
+            env.update({"HOME": str(home), "USERPROFILE": str(home)})
             env.pop("PYTHONDONTWRITEBYTECODE", None)
             done = subprocess.run([sys.executable, str(kit / "session-review.py"), "list"], cwd=tmp, env=env,
                                   capture_output=True, text=True)
@@ -1270,9 +1706,9 @@ class Routes(FakeHome):
     """It installs and runs through every route the kit supports."""
 
     def run_installed(self, script: Path) -> str:
-        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
-        for var in ("COPILOT_HOME", "ZETHUS_CONFIG"):
-            env.pop(var, None)
+        env = {k: v for k, v in os.environ.items() if k not in STORE_ROOT_VARS}
+        env.update({"HOME": str(self.home), "USERPROFILE": str(self.home)})
+        env.pop("ZETHUS_CONFIG", None)
         done = subprocess.run([sys.executable, str(script), "list"], cwd=self.home, env=env,
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)

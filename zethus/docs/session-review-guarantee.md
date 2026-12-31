@@ -6,7 +6,7 @@
 | Date | 2026-11-06 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's request of 2026-11-06, for use in a workplace where transcripts can't leave |
-| Enforced where | [`../scripts/session-review.py`](../scripts/session-review.py) (`action`, `pair`, `render`, `check_report`); [`../skills/session-review/SKILL.md`](../skills/session-review/SKILL.md); `tests/test_zethus_session_review.py` |
+| Enforced where | [`../scripts/session-review.py`](../scripts/session-review.py) (`action`, `pair`, `render`, `check_report`, `ReviewLog`, `REFUSALS`, `_where`, `census_lines`); [`../skills/session-review/SKILL.md`](../skills/session-review/SKILL.md); `tests/test_zethus_session_review.py` |
 | Supersedes | — |
 | Superseded by | — |
 | Amended | 2026-12-30: the script may write one report plus a checked run log, in the same fixed vocabulary, and every refusal prints to stdout and stderr ([below](#amendment-2026-12-30-one-report-plus-a-checked-run-log)) |
@@ -32,9 +32,9 @@ report, and the design is built to keep it that way.
 | 1. Strings stop early | `action` and `pair` turn a transcript into enum values, integers, booleans and in-memory hashes. An `Action` and an `Exchange` hold no text. The hashes are salted per process and never written | `action`, `pair` |
 | 2. Fixed text only | `render` builds lines from `TEMPLATES` and `PATTERNS`, filling holes with numbers, dates and session labels. It takes no string from a session | `render` |
 | 3. The check | `check_report` matches every line against regexes built from those same constants. Each hole is typed: digits, a date, a duration, a session label or one of the fixed names. Anything else, or any non-ASCII byte, refuses the write. Its error names no text | `check_report` |
-| 4. Quiet failures | Errors during a scan are fixed sentences. An exception's message can quote a transcript, so it's never printed, and neither is a traceback | `main`, `read_session` |
+| 4. Fixed failures, never hidden | Every refusal is a fixed sentence with a code, `R1` to `R8`, and the flag that lifts it, printed to stdout and to stderr. An exception's message can quote a transcript, so it's never printed, and neither is a traceback. An internal error (`R7`) names only the exception's built-in type and the line of the script it was raised from | `main`, `_where`, `read_session` |
 | 5. Categories, not tools | An MCP server or plugin name can name an internal system, so a tool is only ever one of shell, file read, file edit, search, web or other. The lookup is exact, so an unknown name is "other" even if it contains a known word | `CATEGORY` |
-| 6. One file, outside git | It reads read-only, makes no network calls, spawns nothing and writes one file. The default path is outside any git working tree, and a path inside one is refused unless the user passes `--allow-inside-git` | `cmd_scan` |
+| 6. One report plus a checked log, outside git | It reads read-only, makes no network calls and spawns nothing. It writes the report and one run log line per step. The log's lines come from `LOG_TEMPLATES`, and each is matched against them before it is written: a line that fails is replaced by a fixed one. The report's default path is outside any git working tree, and a path inside one is refused unless the user passes `--allow-inside-git` | `cmd_scan`, `ReviewLog` |
 
 The list of sessions is the one place a title or an ask's opening words appear. It goes to the
 screen because the user needs it to recognize a session, and the scan doesn't use it.
@@ -42,9 +42,18 @@ screen because the user needs it to recognize a session, and the scan doesn't us
 Timestamps are too specific, so the report has dates and whole-minute durations and no time of day.
 `--no-date` leaves every date out, and the check then refuses a date too.
 
+The report opens with its share: sessions read, partly read, could not read and with no exchanges,
+and the share not fully read as a percentage. A second line says when the sessions not fully read
+are mostly the newest or mostly the oldest, so a lean is never silent. Labels follow the list, so
+Session 1 is the most recently written. If the line limit shortened the report, a line under those
+says so, and which `--max-lines` shows all of it. The limit cuts session lists, breakdowns and the
+per-session table, never a definition: every fired pattern's definition is in an appendix at the
+end, which the limit doesn't count.
+
 The canary test fills every field an adapter touches with a marker, for every store, then asserts
-that none reaches the report, the scan's output or any file written. It also asserts that the
-patterns fired on that same data, because an adapter that dropped everything would otherwise pass.
+that none reaches the report, the scan's output, the census, the run log or any file written. It
+also asserts that the patterns fired on that same data, because an adapter that dropped everything
+would otherwise pass.
 
 ## Amendment, 2026-12-30: one report plus a checked run log
 
@@ -69,8 +78,12 @@ outside git. What layer 4 withholds, an exception's message and a traceback's te
 The internal error gains its type and the line in this script where it was raised, which hold no
 transcript text.
 
-**Not built yet.** Phase 1 of [what each check costs](check-cost.md#phases) builds it, and rewrites
-layers 4 and 6 above to match. Until then the script writes one file, as layer 6 says.
+**Built** in Phase 1 of [what each check costs](check-cost.md#phases), which rewrote layers 4 and 6
+above to match. The refusal codes are `R1` too many sessions, `R2` report too long, `R3` path inside
+git, `R4` file exists, `R5` stale listing, `R6` vocabulary check, `R7` internal error, and `R8` no
+such folder, which the list in the spec didn't have. The log is `off` with
+`ZETHUS_SESSION_REVIEW_LOG=off`. Its start line carries the mode only, not the repo and branch
+identifiers other Zethus logs carry, because a branch name is free text.
 
 ## What it can't catch
 
@@ -97,13 +110,14 @@ layers 4 and 6 above to match. Until then the script writes one file, as layer 6
 
 ## Where sessions live, and how that was checked
 
-Checked in November 2026. No session file from this machine's real use was read: the three verified
-stores were checked with throwaway sessions running an invented task, then deleted.
+Checked in November 2026, and Claude Code again on 2026-12-30. No session file from a machine's real
+use was read: the three verified stores were checked with throwaway sessions running an invented
+task, then deleted.
 
 | Store | Path | Status | Evidence |
 |---|---|---|---|
 | Copilot CLI | `~/.copilot/session-state/<id>/events.jsonl`; `$COPILOT_HOME` moves the root | **Verified** on 1.0.108-1 (runtime 1.0.106-9) | GitHub publishes no schema; third-party parsers call it reverse-engineered ([toolpath-copilot][toolpath]). Seen on a real run: `success` stays `true` on a nonzero exit, and the exit code is in `shellExecution.exitCode` and in a `<shellId: N completed with exit code M>` trailer. A background command is `mode: "async"`, and its end is a `system.notification` of `shell_completed`. An interrupt was not seen on that run: `abort` comes from the same third-party list. An older `~/.copilot/history-session-state/*.json` is listed so it shows as could-not-read rather than vanishing |
-| Claude Code | `~/.claude/projects/<project>/<id>.jsonl`; `$CLAUDE_CONFIG_DIR` moves the root | **Verified** on 2.1.309 | Real run. `is_error` is on the `tool_result` block and a turn end is `stop_reason: "end_turn"`. Not seen on that run: a background command, an interrupt, a title line. Those branches rest on the [community format notes][claude-format] and on what's known of the tool |
+| Claude Code | `~/.claude/projects/<project>/<id>.jsonl`; `$CLAUDE_CONFIG_DIR` moves the root | **Verified** on 2.1.309, and on 2.1.358 (2026-12-30) | Real runs. `is_error` is on the `tool_result` block and a turn end is `stop_reason: "end_turn"`. 2.1.358 adds many rows of its own around each turn (`queue-operation`, `attachment`, `api-request`, `api-request-blob`, `call-started`, `last-prompt`, `cost-state` and others). Several repeat the prompt or a tool's input, and none is an ask or an action. A thinking block comes as its own assistant row, and a reply can end on two `end_turn` rows. The adapter read it unchanged, and `claude_2_1_358` in the tests is that shape. Not seen on either run: a background command started with the tool's own flag, an interrupt, a title line. Those branches rest on the [community format notes][claude-format] and on what's known of the tool |
 | Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`; `$CODEX_HOME` moves the root | **Verified** on 0.159.2 | Real run: `item_completed` items (`UserMessage`, `AgentMessage`, `CommandExecution` with `exit_code` and `status`), with a mirror in `response_item`. The older spelling (`user_message`, `exec_command_end`) rests on [third-party notes][codex-format] only |
 | JetBrains | `~/.copilot/jb/<id>/*.jsonl` | **Not verified** | File names `partition-N.jsonl` were seen on one machine, with the contents not read. The event names rest on [a third party's parser][codeburn], and are read with the CLI's adapter |
 | VS Code | `workspaceStorage/<hash>/chatSessions/*.json` or `.jsonl`, and `globalStorage/emptyWindowChatSessions/*`, under each edition's user folder | **Not verified** | Read from VS Code's source: the [mutation log][vsc-log] and the [serialized tool invocation][vsc-chat]. Never run. Response parts carry no timestamps, so stalls can't be detected there |
@@ -117,10 +131,23 @@ file edit. The edit patterns undercount wherever a host does that.
 
 A stop hook's refusal reaches the model as a queued message. If a store logs that as a user message, it counts as an ask, which splits one exchange into two.
 
-**A format that drifts shows up.** A file with no recognisable event is *could not read*. Copilot
+**A format that drifts shows up.** A file with content and no recognisable event, or more unknown
+events than known ones, is *could not read*. Copilot
 tool events under names the adapter doesn't know make a session *partly read* rather than quietly
-turning it into talk with no actions. A session with no asks says *no exchanges*. Nothing in that
-list reads as a clean session.
+turning it into talk with no actions. A session with no asks says *no exchanges*, and so does a
+file with nothing in it, or a VS Code chat opened and never used (an empty `requests` list): there
+is nothing in either to misread, so neither is counted as a format break. Until 2026-12-30 both
+counted as *could not read*, which inflated that count
+([`check-cost.md`](check-cost.md#2-session-review-the-limit-the-lost-reason-and-time-per-stage),
+the amendment under F26). Nothing in that list reads as a clean session.
+
+**Finding which format it is, without the text.** `session-review.py census` prints one row per
+store, file layout and host version, with how many sessions each has, the span of list numbers they
+cover, and how many were read, partly read, could not read or had no exchanges. The layout comes from
+the path (`history json`, `session-state events`, `projects jsonl` and so on). The version is read from a
+version key in the file and printed only if it is digits, dots and a hyphen, else `not recorded`.
+The census is checked against its own templates like the report, so it can be run where the
+sessions are and carried back.
 
 ## The patterns
 
@@ -166,8 +193,9 @@ and paths by design, so this script doesn't read it, and nothing here imports Mn
 - **Easier:** a report can leave a restricted environment without anyone reading it for leaks first.
 - **Harder:** a finding can't name what happened. The reader learns the shape, and the user goes back
   to the session for the detail, by the list's number and handle.
-- **New obligations:** a new pattern or line goes in `PATTERNS` or `TEMPLATES`, which also makes it
-  allowed, so read it as public text. A new adapter adds a canary fixture. A hole in a template stays
+- **New obligations:** a new pattern or line goes in `PATTERNS` or `TEMPLATES` (`LOG_TEMPLATES` for
+  the run log, `CENSUS_TEMPLATES` for the census), which also makes it allowed, so read it as public
+  text. A new adapter adds a canary fixture. A hole in a template stays
   typed: `tests/test_zethus_session_review.py` fails on one that accepts free text.
 
 [toolpath]: https://docs.rs/crate/toolpath-copilot/0.1.0/source/README.md
