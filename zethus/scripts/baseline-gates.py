@@ -39,7 +39,11 @@ run at Stage 6 is what proves them fixed.
 started with, the tree state and commit, each gate's command, result, time and exit, every
 finding, the record written, the scope decision for each file and finding, the verdict and exit
 code, and the full traceback of anything unexpected, one flushed line at a time with the run's
-id. The log is ``~/.copilot/zethus/logs/baseline-gates.log`` unless ``--log`` or
+id. The gate list comes from ``run-local-gates``' own resolver, so a discovered list is reused while
+nothing it reads has changed, and every gate's result line, like the record, carries its input
+fingerprint (``input=``): the tree, untracked files, config, command and toolchain, the same parts
+the survey cache's key will use (``docs/check-cost.md`` §5.2, §5.3; ``_gate_inputs.py``).
+The log is ``~/.copilot/zethus/logs/baseline-gates.log`` unless ``--log`` or
 ``$ZETHUS_BASELINE_LOG`` names another; ``off`` turns it off. It holds gate names, paths in the
 repo and commit ids, nothing personal.
 
@@ -225,11 +229,9 @@ def survey(args, log: RunLog) -> int:
     log(f"  tree: clean ({untracked} untracked) at {head[:12] or '?'} on {branch or '?'}")
 
     mod = _load_gates_module()
-    gates = mod.gates_from_config(config)
-    source = rel(config_path, repo) if gates and config_path else ""
-    if not gates:
-        gates, evidence = mod.discover(repo)
-        source = "auto-discovered from " + (", ".join(evidence) or "nothing")
+    resolved = mod.resolve_gates(repo, config, config_path, log, log.run_id)
+    gates = resolved.gates
+    source = resolved.source if resolved.how != "config" or config_path else ""
     log(f"  gates from: {source}: {', '.join(g.name for g in gates) or 'none'}")
     if gates:
         log(f"  gates: signature {mod.gate_signature(gates, args.timeout)} ({len(gates)} gate(s))")
@@ -240,12 +242,16 @@ def survey(args, log: RunLog) -> int:
 
     tracked = tracked_files(repo)
     findings: list[Finding] = []
-    for g in gates:
+    inputs = mod.RunInputs.read(repo, config_path)        # docs/check-cost.md §5.3; logged only
+    log("  " + inputs.line())
+    input_ids = [inputs.fingerprint(g, args.timeout, mod.resolve(g.argv[0], repo)) for g in gates]
+    for g, input_id in zip(gates, input_ids):
         log(f"  gate {g.name}: run `{shown_argv(g.argv, repo)}` ({g.source})")
         mod.run_gate(g, repo, args.timeout)
         secs = f"{g.seconds:.3f}s" if g.seconds is not None else "-"
         code = g.returncode if g.returncode is not None else "-"
-        log(f"  gate {g.name}: {g.status} in {secs} exit {code}" + (f" ({g.note})" if g.note else ""))
+        log(f"  gate {g.name}: {g.status} in {secs} exit {code} input={input_id}"
+            + (f" ({g.note})" if g.note else ""))
         if g.status == "FAIL":
             mine = extract(g.name, g.output, repo, tracked)
             if not mine:
@@ -262,9 +268,13 @@ def survey(args, log: RunLog) -> int:
     record = {
         "version": 1, "runId": log.run_id, "date": _dt.datetime.now().isoformat(timespec="seconds"),
         "head": head, "branch": branch, "untracked": untracked, "gatesFrom": source,
+        "inputs": {"tree": inputs.tree, "untracked": inputs.untracked,
+                   "untrackedHash": inputs.untracked_hash, "config": inputs.config,
+                   "python": inputs.python},
         "gates": [{"name": g.name, "command": g.display, "status": g.status,
-                   "seconds": round(g.seconds, 1) if g.seconds is not None else None, "note": g.note}
-                  for g in gates],
+                   "seconds": round(g.seconds, 1) if g.seconds is not None else None, "note": g.note,
+                   "input": input_id}
+                  for g, input_id in zip(gates, input_ids)],
         "findings": [asdict(f) for f in findings],
     }
     path = record_path(repo, args.record)

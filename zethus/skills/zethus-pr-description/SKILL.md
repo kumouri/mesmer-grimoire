@@ -29,7 +29,8 @@ Work out this branch's base. Don't assume `main`, and don't assume the integrati
 4. otherwise the default branch (`git remote show origin`, the *HEAD branch* line).
 
 `base-freshness` already resolved it at the gates, with its reason on the `why` line; reuse that.
-`python <kit root>/scripts/base-freshness.py --base-for <branch>` prints it alone and never gates.
+`python <kit root>/scripts/base-freshness.py --base-for <branch> --reuse-fetch` prints it alone and
+never gates.
 If the gates printed `RETARGET`, the parent has merged and the base is the next one up: target the
 PR there, and say in the body that it was retargeted and from what.
 
@@ -49,12 +50,16 @@ already current; don't fetch again, and there is nothing here to re-gate. If you
 merge-base to hand (a resumed session, say), ask for it alone:
 
 ```bash
-python <kit root>/scripts/base-freshness.py --merge-base-only
+python <kit root>/scripts/base-freshness.py --merge-base-only --reuse-fetch
 ```
 
-That fetches, prints the merge-base, and exits 0 whatever the branch's freshness, so it cannot
-stop this stage. `git merge-base HEAD origin/<base>` after a fetch gives the same commit. Don't
-run the gating form here: freshness is checked at Stage 0 and at the gates, not at every stage.
+That prints the merge-base and exits 0 whatever the branch's freshness, so it cannot stop this
+stage. `--reuse-fetch` uses the fetch pre-push just made, when it is at most an hour old, instead
+of fetching again; an older one, or none, and it fetches. Pass it only here, straight after the
+gates: a lookup at any other stage fetches its own
+([why](../../docs/base-freshness-cadence.md#amendment-2026-12-30-a-lookup-at-a-checkpoint-reuses-its-fetch)).
+`git merge-base HEAD origin/<base>` gives the same commit. Don't run the gating form here:
+freshness is checked at Stage 0 and at the gates, not at every stage.
 
 **A branch brought up to date.** If you merged `origin/<base>` in at a freshness checkpoint
 ([pre-push-gates](../pre-push-gates/SKILL.md#bring-a-stale-branch-up-to-date)), nothing was
