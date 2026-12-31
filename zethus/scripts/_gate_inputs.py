@@ -5,8 +5,10 @@ One module computes the parts, for two users, so they can't drift:
 - **the input fingerprint** on every gate line of ``run-local-gates.log`` and ``baseline-gates.log``,
   and in the survey record (:meth:`RunInputs.fingerprint`). It lets a measurement count "the same
   command on the same input". Nothing reads it to decide anything: it changes no verdict;
-- **the survey cache's key** (§1, Phase 3), which is these parts plus the gate signature and the
-  two scripts' hashes.
+- **the survey cache's key** (§1, Phase 3; :func:`survey_key`): these parts, plus the ``HEAD``
+  commit, the gate signature and the hashes of ``baseline-gates.py`` and ``run-local-gates.py``.
+  ``baseline-gates survey`` reuses a stored result only when every part matches, and a miss names
+  the parts that differed. ``run-local-gates`` never reads it.
 
 The parts:
 
@@ -157,3 +159,29 @@ class RunInputs:
         """One gate's ``input=`` value: every part, this gate's command and its toolchain."""
         return digest(self.tree, self.untracked_hash, self.config, self.python,
                       command_part(gate, timeout), toolchain_part(exe))
+
+
+def file_hash(path: Path | str) -> str:
+    """A hash of one file's bytes (12 characters), ``unreadable`` if it can't be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return "unreadable"
+
+
+def survey_key(inputs: RunInputs, head: str, signature: str, toolchains: list[tuple[str, list]],
+               scripts: dict[str, str]) -> tuple[str, dict]:
+    """The survey cache's key and its parts (``docs/check-cost.md`` §1), so a miss can name the
+    part that differed. ``toolchains`` is ``(gate name, toolchain_part)`` per gate, in order;
+    ``scripts`` maps a script's name to :func:`file_hash` of it. Ignored files and state outside
+    the repo are not parts: no key sees them cheaply, so the cache's age bounds them instead."""
+    parts = {"head": head or "none", "tree": inputs.tree,
+             "untracked": f"{inputs.untracked}:{inputs.untracked_hash}", "gates": signature,
+             "config": inputs.config, "python": inputs.python}
+    for name, part in toolchains:
+        label, n = f"toolchain {name}", 2
+        while label in parts:                   # two gates of one name keep a part each
+            label, n = f"toolchain {name} #{n}", n + 1
+        parts[label] = digest(part)
+    parts.update(scripts)
+    return digest(parts, length=24), parts

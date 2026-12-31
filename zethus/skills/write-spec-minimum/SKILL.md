@@ -41,7 +41,11 @@ true:
    ([why](../../docs/log-from-the-start.md)).
    **Phase -1.** Paste the Stage 0 survey (`<kit root>/scripts/baseline-gates.py survey`) into the
    spec's **Pre-existing gate failures** section: `None — …` if every gate was green (then drop the
-   Phase -1 row), else its table, each row `fix` or `ask`. Phase -1 fixes the `fix` rows before
+   Phase -1 row), else its table, each row `fix` or `ask`. A survey whose inputs all match one
+   already run prints `CACHED, not re-run` and the run it came from: write the cached form it
+   prints, `None — … (cached result of run <id>).`, or its table, never as a fresh run. `--fresh`
+   re-runs it ([why](../../docs/check-cost.md#1-a-result-cache-for-baseline-gatespy-survey)).
+   Phase -1 fixes the `fix` rows before
    Phase 0. An `ask` row (a failure that can't be fixed safely) gets a **Gate remediation** row with
    Remediation phase `Phase -1` (step 7), asked at sign-off ([why](../../docs/phase-minus-one.md)).
 6. **Test plan.** At least one test for the change, and one for its failure or refusal path.

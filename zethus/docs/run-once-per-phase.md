@@ -9,7 +9,7 @@
 | Enforced where | The stage table in [`../com.github.copilot/agents/zethus.agent.md`](../com.github.copilot/agents/zethus.agent.md); [`../skills/implement-phase/SKILL.md`](../skills/implement-phase/SKILL.md) (preconditions, *Done when*); [`../skills/test-plan/SKILL.md`](../skills/test-plan/SKILL.md) (*After implementing — verify*); [`../skills/pre-push-gates/SKILL.md`](../skills/pre-push-gates/SKILL.md); [`../skills/docs-sync-check/SKILL.md`](../skills/docs-sync-check/SKILL.md); [`../skills/zethus-pr-description/SKILL.md`](../skills/zethus-pr-description/SKILL.md) step 1; `tests/test_zethus.py` |
 | Supersedes | the stage order Gates (5) → Docs (6), and the Stage 3 exit "tests exist and pass" |
 | Superseded by | — |
-| Amended | 2026-12-30: option B is reopened for Stage 0's `baseline-gates.py survey` only. `run-local-gates` and Stage 6 stay uncached ([below](#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result)) |
+| Amended | 2026-12-30: option B is reopened for Stage 0's `baseline-gates.py survey` only. `run-local-gates` and Stage 6 stay uncached ([below](#addendum-2026-12-30-stage-0s-survey-may-reuse-a-cached-result), with where it is enforced) |
 
 ## Decision
 
@@ -65,8 +65,15 @@ Why the 2026-10-19 reasons don't bind the survey:
   cached survey is bounded by an age limit, by a per-gate opt-out for a gate that pulls moving
   dependencies, and by Stage 6, which never reads the cache.
 
-**Not built yet.** Phase 3 of [what each check costs](check-cost.md#phases) builds the cache. Until
-then every survey runs, and this addendum's *Enforced where* is filled in by that phase.
+**Enforced where.** Built in Phase 3 of [what each check costs](check-cost.md#phases):
+[`../scripts/baseline-gates.py`](../scripts/baseline-gates.py) (`survey`'s lookup, store, `--fresh`
+and `--cache-clear`, the `CACHED, not re-run` output, and `cached: true` in the record and the log);
+the key from [`../scripts/_gate_inputs.py`](../scripts/_gate_inputs.py) (`survey_key`), the same
+parts as the input fingerprint; the per-gate `"cache": false`, read by `gates_from_config` in
+[`../scripts/run-local-gates.py`](../scripts/run-local-gates.py), which itself reads no cache; the
+cached `None —` sentence in the two write-spec skills and both spec templates; `check-cost.py`'s
+hit and miss counts; and `tests/test_zethus_survey_cache.py`, which also checks that
+`run-local-gates` runs every gate after a cached survey.
 
 ## Options considered
 

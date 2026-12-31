@@ -6,6 +6,8 @@ local gate runs on the untouched base, and whatever already fails is fixed in Ph
 branch and PR (or its own commit series), before Phase 0. See ``docs/phase-minus-one.md``.
 
     python <kit root>/scripts/baseline-gates.py survey      # Stage 0, before any edit
+    python <kit root>/scripts/baseline-gates.py survey --fresh          # run it even if cached
+    python <kit root>/scripts/baseline-gates.py survey --cache-clear    # delete the clone's cache
     python <kit root>/scripts/baseline-gates.py scope       # Phase -1, before its push
 
 ``survey`` runs every gate ``run-local-gates --list`` shows, with the same discovery and the same
@@ -25,6 +27,23 @@ The survey's record goes to ``zethus/baseline-gates.json`` under the worktree's 
 (``git rev-parse --git-path``), so it is never committed and each worktree keeps its own;
 ``--record`` names another path.
 
+**The survey cache** (``docs/check-cost.md`` §1, Ceryce's rulings of 2026-12-30). A survey whose
+every key part matches a stored result is not run again: the ``HEAD`` commit, the untracked files'
+names and sizes, the gate list and timeout (``gate_signature``), the config file's bytes, each
+gate's executable (path, size and mtime) and the Python version, and the hashes of this script and
+``run-local-gates.py``. The key is ``_gate_inputs.survey_key``, the same parts as the input
+fingerprint. Results live in ``zethus/baseline-cache/<key>.json`` under the clone's **common** git
+directory, so every worktree of the clone shares them, and are reused for 24 hours
+(``baselineGates.cacheHours``); older ones are deleted by the next survey. Green and red results
+are stored, an incomplete one (exit 3) never is. A hit prints ``CACHED, not re-run`` with the run
+it came from and its age, gives the spec's ``None —`` sentence its cached form (``… (cached result
+of run <id>).``), exits with the stored code, and writes the stored record here marked
+``"cached": true`` with ``sourceRun``. A gate whose ``gates.steps`` entry has ``"cache": false``
+runs fresh on a hit, and only it does. ``--fresh`` skips the lookup and replaces the entry;
+``$ZETHUS_BASELINE_CACHE=off`` or ``baselineGates.cache: false`` turns the cache off;
+``--cache-clear`` deletes every entry for the clone and runs no gate. ``run-local-gates`` never
+reads the cache: the gates before a push always run (``run-once-per-phase.md``, addendum).
+
 ``scope`` reads that record and the change since the surveyed commit (committed, staged, unstaged
 and untracked). When the branch has merged its base in since then (how Zethus brings a stale
 branch up to date), only the branch's own changes count: its first-parent commits and each merge's
@@ -42,14 +61,20 @@ code, and the full traceback of anything unexpected, one flushed line at a time 
 id. The gate list comes from ``run-local-gates``' own resolver, so a discovered list is reused while
 nothing it reads has changed, and every gate's result line, like the record, carries its input
 fingerprint (``input=``): the tree, untracked files, config, command and toolchain, the same parts
-the survey cache's key will use (``docs/check-cost.md`` §5.2, §5.3; ``_gate_inputs.py``).
+the survey cache's key uses (``docs/check-cost.md`` §5.2, §5.3; ``_gate_inputs.py``). The cache
+logs ``cache: key <key>``, then ``cache: hit from run <id>``, ``cache: miss (<the parts that
+differed from the newest entry for this commit, or why>)``, ``cache: bypassed (--fresh)`` or
+``cache: off (<why>)``, and ``cache: stored``. A hit logs each gate as ``cached <status>``, never as
+a run, and its verdict as ``verdict: CACHED from run <id>: …``, so ``check-cost.py`` counts it as a
+cached hit, not as a run of the gates or a catch.
 The log is ``~/.copilot/zethus/logs/baseline-gates.log`` unless ``--log`` or
 ``$ZETHUS_BASELINE_LOG`` names another; ``off`` turns it off. It holds gate names, paths in the
 repo and commit ids, nothing personal.
 
-Exit codes: 0 green (survey) or in scope (scope) · 1 pre-existing failures (survey) or out of scope
-(scope) · 2 usage error (not a git repo, tracked changes, no gates, no record) · 3 nothing failed
-but the survey is incomplete.
+Exit codes: 0 green (survey) or in scope (scope), or the cache cleared · 1 pre-existing failures
+(survey) or out of scope (scope) · 2 usage error (not a git repo, tracked changes, no gates, no
+record, a cache setting that isn't valid) · 3 nothing failed but the survey is incomplete. A cached
+survey exits as the survey it came from did.
 """
 from __future__ import annotations
 
@@ -57,19 +82,26 @@ import argparse
 import datetime as _dt
 import importlib.util
 import json
+import os
 import re
 import sys
+import time
 import traceback
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config, rel,  # noqa: E402
-                     run_log_path, shown_argv)
+from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, git_dirs,  # noqa: E402
+                     load_config, read_json, rel, run_log_path, shown_argv, write_json_atomic)
+from _gate_inputs import file_hash, survey_key, toolchain_part  # noqa: E402
 
 LOG_ENV = "ZETHUS_BASELINE_LOG"
 LOG_NAME = "baseline-gates.log"
 RECORD_NAME = "zethus/baseline-gates.json"
+CACHE_DIR = "zethus/baseline-cache"       # under the clone's common git dir: shared, never committed
+CACHE_ENV = "ZETHUS_BASELINE_CACHE"       # "off": no lookup and no store
+CACHE_HOURS = 24                          # baselineGates.cacheHours's default
+CACHE_VERSION = 1
 NO_FILE = "—"
 MAX_RULE = 80
 
@@ -206,13 +238,173 @@ def spec_rows(findings: list[Finding]) -> list[str]:
     return rows
 
 
+# --------------------------------------------------------------------------- the survey cache
+#
+# docs/check-cost.md §1: a survey whose every key part matches a stored result, younger than the
+# cache age, is reused and reported as CACHED, never as a run. Only the Stage 0 survey reads it;
+# run-local-gates and Stage 6 never do (run-once-per-phase.md, addendum 2026-12-30).
+
+
+@dataclass
+class CachePolicy:
+    """What this survey does with the cache: ``lookup`` a stored result, ``store`` its own."""
+    lookup: bool
+    store: bool
+    hours: float
+    why: str = ""          # why there is no lookup: ``--fresh``, the variable or the config
+
+
+def cache_policy(args, config: dict) -> CachePolicy:
+    hours = cfg(config, "baselineGates.cacheHours", CACHE_HOURS)
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not hours > 0:
+        raise UsageError("baselineGates.cacheHours must be a number of hours above 0 (default "
+                         f"{CACHE_HOURS})")
+    on = cfg(config, "baselineGates.cache", True)
+    if not isinstance(on, bool):
+        raise UsageError("baselineGates.cache must be true or false")
+    if os.environ.get(CACHE_ENV, "").strip().lower() == "off":
+        return CachePolicy(False, False, hours, f"{CACHE_ENV}=off")
+    if not on:
+        return CachePolicy(False, False, hours, "baselineGates.cache false")
+    if getattr(args, "fresh", False):
+        return CachePolicy(False, True, hours, "--fresh")
+    return CachePolicy(True, True, hours)
+
+
+def cache_folder(repo: Path) -> Path | None:
+    """``<common git dir>/zethus/baseline-cache``: one folder for every worktree of the clone, never
+    committed, gone with the clone. ``None`` outside a work tree."""
+    dirs = git_dirs(repo)
+    return Path(dirs[2]) / CACHE_DIR if dirs else None
+
+
+def _entries(folder: Path | None) -> list[tuple[Path, dict | None]]:
+    if folder is None or not folder.is_dir():
+        return []
+    return [(p, read_json(p)) for p in sorted(folder.glob("*.json"))]
+
+
+def _drop(path: Path) -> bool:
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def sweep(folder: Path | None, hours: float, now: float) -> tuple[list[dict], set[str], int]:
+    """The live entries; the keys of those deleted for age; and how many were deleted, an
+    unreadable or older-format entry included. An entry older than the cache age goes here, on the
+    next survey that uses the cache."""
+    live, old, gone = [], set(), 0
+    for path, entry in _entries(folder):
+        try:
+            age = now - float(entry.get("time", "")) if entry else None
+        except (TypeError, ValueError):
+            age = None
+        if entry is None or entry.get("version") != CACHE_VERSION or age is None \
+                or not 0 <= age <= hours * 3600:
+            if entry is not None and age is not None:
+                old.add(path.stem)
+            gone += _drop(path)
+            continue
+        live.append(entry)
+    return live, old, gone
+
+
+def lookup(live: list[dict], old: set[str], key: str, parts: dict,
+           hours: float) -> tuple[dict | None, str]:
+    """The entry for ``key``, or ``None`` and why not: the part of the key that differed from the
+    newest entry for the same commit, so "why did it re-run?" has an answer."""
+    for entry in live:
+        if entry.get("key") == key:
+            if entry.get("exit") == 3:
+                return None, "the stored survey was incomplete (exit 3 is never reused)"
+            if isinstance(entry.get("record"), dict):
+                return entry, ""
+            return None, "the stored entry is unreadable"
+    if key in old:
+        return None, f"older than {hours:g} h"
+    same = [e for e in live if (e.get("parts") or {}).get("head") == parts["head"]]
+    if not same:
+        return None, "no entry for this commit"
+    newest = max(same, key=lambda e: float(e.get("time", 0)))
+    was = newest.get("parts") or {}
+    changed = [k for k in dict.fromkeys([*parts, *was]) if was.get(k) != parts.get(k)]
+    return None, "key changed: " + (", ".join(changed) or "unknown part")
+
+
+def store(folder: Path | None, key: str, parts: dict, record: dict, tails: list[list[str]],
+          code: int) -> bool:
+    """One JSON file per key, through a temporary file and a rename (``write_json_atomic``), so
+    two surveys at once can't tear one."""
+    if folder is None:
+        return False
+    return write_json_atomic(folder / f"{key}.json", {
+        "version": CACHE_VERSION, "key": key, "parts": parts, "runId": record["runId"],
+        "time": time.time(), "finished": _dt.datetime.now().isoformat(timespec="seconds"),
+        "exit": code, "record": record, "tails": tails})
+
+
+def clear_cache(repo: Path, log: RunLog) -> int:
+    """``survey --cache-clear``: delete every entry for the clone, and run nothing."""
+    folder = cache_folder(repo)
+    if folder is None:
+        raise UsageError("not a git work tree: the survey cache lives beside the git metadata")
+    gone = sum(_drop(p) for p, _entry in _entries(folder))
+    log(f"  cache: cleared {gone} entr{'y' if gone == 1 else 'ies'}")
+    print(f"baseline-gates: cleared {gone} cached survey(s) for this clone. The next survey runs "
+          "every gate.")
+    return 0
+
+
 # --------------------------------------------------------------------------- survey
+
+
+def _run_one(g, input_id: str, mod, repo: Path, args, tracked: set[str], log: RunLog) -> list[Finding]:
+    """Run one gate, log its result line with its input, and return its findings."""
+    log(f"  gate {g.name}: run `{shown_argv(g.argv, repo)}` ({g.source})")
+    mod.run_gate(g, repo, args.timeout)
+    secs = f"{g.seconds:.3f}s" if g.seconds is not None else "-"
+    code = g.returncode if g.returncode is not None else "-"
+    log(f"  gate {g.name}: {g.status} in {secs} exit {code} input={input_id}"
+        + (f" ({g.note})" if g.note else ""))
+    if g.status != "FAIL":
+        return []
+    mine = extract(g.name, g.output, repo, tracked)
+    if not mine:
+        mine = [Finding(g.name, NO_FILE, g.note or "failed", None, 1, "see the gate's output")]
+        log(f"  gate {g.name}: no file or rule found in {len(g.output.splitlines())} output "
+            "line(s); recorded as one gate-level failure")
+    for f in mine:
+        log(f"  finding: {f.gate} | {f.file}" + (f":{f.line}" if f.line else "")
+            + f" | {f.rule} (x{f.count})" + (" [layout]" if f.layout else ""))
+    return mine
+
+
+def _gate_row(g, input_id: str) -> dict:
+    return {"name": g.name, "command": g.display, "status": g.status,
+            "seconds": round(g.seconds, 1) if g.seconds is not None else None, "note": g.note,
+            "input": input_id}
+
+
+def _tail(g, mod) -> list[str]:
+    return g.output.rstrip().splitlines()[-mod.TAIL_LINES:] if g.status == "FAIL" else []
+
+
+def _exit_of(rows: list[dict]) -> int:
+    if any(r["status"] == "FAIL" for r in rows):
+        return 1
+    return 3 if any(r["status"] in ("SKIP", "MANUAL") for r in rows) else 0
 
 
 def survey(args, log: RunLog) -> int:
     repo = Path(args.repo).resolve() if args.repo else find_repo_root()
     config, config_path = load_config(repo, args.config)
     log(f"  config: {rel(config_path, repo) if config_path else 'none (repository evidence only)'}")
+    policy = cache_policy(args, config)
+    if args.cache_clear:
+        return clear_cache(repo, log)
     status = git(repo, "status", "--porcelain")
     if status is None or status.returncode != 0:
         raise UsageError("not a git work tree: Phase -1 surveys a commit, and needs git to name it")
@@ -233,74 +425,180 @@ def survey(args, log: RunLog) -> int:
     gates = resolved.gates
     source = resolved.source if resolved.how != "config" or config_path else ""
     log(f"  gates from: {source}: {', '.join(g.name for g in gates) or 'none'}")
-    if gates:
-        log(f"  gates: signature {mod.gate_signature(gates, args.timeout)} ({len(gates)} gate(s))")
     if not gates:
         print("baseline-gates: no gates found, so there is nothing to survey. Configure gates.steps from "
               "the CI config (pre-push-gates, step 1) and re-run. No gates is not a green base.")
         return 2
+    signature = mod.gate_signature(gates, args.timeout)
+    log(f"  gates: signature {signature} ({len(gates)} gate(s))")
 
     tracked = tracked_files(repo)
-    findings: list[Finding] = []
-    inputs = mod.RunInputs.read(repo, config_path)        # docs/check-cost.md §5.3; logged only
+    inputs = mod.RunInputs.read(repo, config_path)        # docs/check-cost.md §5.3
     log("  " + inputs.line())
-    input_ids = [inputs.fingerprint(g, args.timeout, mod.resolve(g.argv[0], repo)) for g in gates]
-    for g, input_id in zip(gates, input_ids):
-        log(f"  gate {g.name}: run `{shown_argv(g.argv, repo)}` ({g.source})")
-        mod.run_gate(g, repo, args.timeout)
-        secs = f"{g.seconds:.3f}s" if g.seconds is not None else "-"
-        code = g.returncode if g.returncode is not None else "-"
-        log(f"  gate {g.name}: {g.status} in {secs} exit {code} input={input_id}"
-            + (f" ({g.note})" if g.note else ""))
-        if g.status == "FAIL":
-            mine = extract(g.name, g.output, repo, tracked)
-            if not mine:
-                mine = [Finding(g.name, NO_FILE, g.note or "failed", None, 1, "see the gate's output")]
-                log(f"  gate {g.name}: no file or rule found in {len(g.output.splitlines())} output "
-                    "line(s); recorded as one gate-level failure")
-            for f in mine:
-                log(f"  finding: {f.gate} | {f.file}" + (f":{f.line}" if f.line else "")
-                    + f" | {f.rule} (x{f.count})" + (" [layout]" if f.layout else ""))
-            findings += mine
+    exes = [mod.resolve(g.argv[0], repo) for g in gates]
+    input_ids = [inputs.fingerprint(g, args.timeout, exe) for g, exe in zip(gates, exes)]
+    key, parts = survey_key(inputs, head, signature,
+                            [(g.name, toolchain_part(exe)) for g, exe in zip(gates, exes)],
+                            {"baseline-gates.py": file_hash(Path(__file__)),
+                             "run-local-gates.py": file_hash(mod.__file__)})
+    log(f"  cache: key {key}")
+    folder = cache_folder(repo)
+    cacheable = any(g.cache for g in gates)
+    entry = None
+    if policy.store and cacheable:
+        live, old, gone = sweep(folder, policy.hours, time.time())
+        if gone:
+            log(f"  cache: deleted {gone} entr{'y' if gone == 1 else 'ies'} older than "
+                f"{policy.hours:g} h or unreadable")
+    if not policy.lookup:
+        log(f"  cache: {'bypassed' if policy.why == '--fresh' else 'off'} ({policy.why})")
+    elif not cacheable:
+        log('  cache: off (every gate has "cache": false)')
+    else:
+        entry, why = lookup(live, old, key, parts, policy.hours)
+        if entry is None:
+            log(f"  cache: miss ({why})")
+    if entry is not None:
+        return cached_survey(entry, key, gates, input_ids, mod, repo, args, tracked, branch,
+                             source, log)
 
-    failed = [g for g in gates if g.status == "FAIL"]
-    unchecked = [g for g in gates if g.status in ("SKIP", "MANUAL")]
+    findings: list[Finding] = []
+    for g, input_id in zip(gates, input_ids):
+        findings += _run_one(g, input_id, mod, repo, args, tracked, log)
+    rows = [_gate_row(g, i) for g, i in zip(gates, input_ids)]
     record = {
         "version": 1, "runId": log.run_id, "date": _dt.datetime.now().isoformat(timespec="seconds"),
         "head": head, "branch": branch, "untracked": untracked, "gatesFrom": source,
         "inputs": {"tree": inputs.tree, "untracked": inputs.untracked,
                    "untrackedHash": inputs.untracked_hash, "config": inputs.config,
                    "python": inputs.python},
-        "gates": [{"name": g.name, "command": g.display, "status": g.status,
-                   "seconds": round(g.seconds, 1) if g.seconds is not None else None, "note": g.note,
-                   "input": input_id}
-                  for g, input_id in zip(gates, input_ids)],
-        "findings": [asdict(f) for f in findings],
+        "gates": rows, "findings": [asdict(f) for f in findings], "cacheKey": key,
     }
+    _write_record(record, findings, repo, args, log)
+    code = _exit_of(rows)
+    tails = [_tail(g, mod) for g in gates]
+    if policy.store and cacheable:
+        if code == 3:
+            if folder is not None and _drop(folder / f"{key}.json"):
+                log(f"  cache: deleted the entry for key {key[:12]}")
+            log("  cache: not stored (an incomplete survey, exit 3, is never reused)")
+        elif store(folder, key, parts, record, tails, code):
+            log(f"  cache: stored key {key[:12]} (exit {code})")
+        else:
+            log("  cache: not stored (the cache folder could not be written)")
+    print(render(record, tails, mod))
+    log(_verdict_line(record, code))
+    return code
+
+
+def _write_record(record: dict, findings: list, repo: Path, args, log: RunLog) -> None:
     path = record_path(repo, args.record)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        log(f"  record: wrote {len(findings)} finding(s) to {rel(path, repo)}")
+        log(f"  record: wrote {len(findings)} finding(s) to {rel(path, repo)}"
+            + (" (cached: true)" if record.get("cached") else ""))
     except OSError as exc:
         log(f"  record: not written ({exc.strerror or exc})")
         print(f"baseline-gates: the record was not written ({exc.strerror or exc}); scope can't run "
               "without it", file=sys.stderr)
 
-    short = head[:7] or "HEAD"
-    if not failed and not unchecked:
-        log(f"  verdict: GREEN, {len(gates)} gate(s); Phase -1 is a no-op")
-        print(f"Phase -1: nothing to remediate — all {len(gates)} gate(s) green on the untouched base "
-              f"({short}); write `None — every local gate is green on the untouched base ({short}).` "
-              "in the spec's Pre-existing gate failures section, and start Phase 0.")
-        return 0
 
-    out = [f"baseline-gates — survey of the untouched base {short} on {branch or 'HEAD'}"
-           + (f" ({untracked} untracked file(s) present)" if untracked else ""),
-           f"Gates from: {source}", ""]
-    for g in gates:
-        secs = f"{g.seconds:.1f}s" if g.seconds is not None else "–"
-        out.append(f"- {g.name}: {g.status} ({secs})" + (f" — {g.note}" if g.note else ""))
+def _verdict_line(record: dict, code: int) -> str:
+    rows = record["gates"]
+    failed = sum(1 for r in rows if r["status"] == "FAIL")
+    unchecked = sum(1 for r in rows if r["status"] in ("SKIP", "MANUAL"))
+    cached = f"CACHED from run {record['sourceRun']}: " if record.get("cached") else ""
+    # A cached verdict is never "verdict: RED": check-cost counts that as a catch, and a reused
+    # red catches nothing new.
+    if code == 0:
+        return f"  verdict: {cached}GREEN, {len(rows)} gate(s); Phase -1 is a no-op"
+    return (f"  verdict: {cached}{'RED' if failed else 'INCOMPLETE'}: {failed} failed, "
+            f"{unchecked} not checked")
+
+
+def cached_survey(entry: dict, key: str, gates: list, input_ids: list[str], mod, repo: Path, args,
+                  tracked: set[str], branch: str, source: str, log: RunLog) -> int:
+    """A hit: the stored record, re-reported as CACHED with the run it came from, and the same
+    exit code. A gate with ``"cache": false`` still runs, and its fresh result replaces the stored
+    one; every other gate is not run."""
+    src = entry["record"]
+    age = max(0.0, time.time() - float(entry.get("time", 0)))
+    fresh = [g for g in gates if not g.cache]
+    log(f"  cache: hit from run {entry.get('runId', '?')} ({age:.0f}s old, key {key[:12]})"
+        + (f"; run fresh: {', '.join(g.name for g in fresh)} (cache false)" if fresh else ""))
+    stored_rows = list(src.get("gates") or [])
+    if len(stored_rows) != len(gates):            # the key pins the list; a mismatch is a bad entry
+        raise UsageError("the cached survey does not match this gate list: run `baseline-gates.py "
+                         "survey --cache-clear`, then survey again")
+    stored_tails = list(entry.get("tails") or [[] for _ in gates])
+    fresh_names = {g.name for g in fresh}
+    findings = [f for f in src.get("findings", []) if f.get("gate") not in fresh_names]
+    rows, tails = [], []
+    for i, (g, input_id) in enumerate(zip(gates, input_ids)):
+        if g.cache:
+            row = dict(stored_rows[i], input=input_id)
+            log(f"  gate {g.name}: cached {row['status']} from run {entry.get('runId', '?')} "
+                f"input={input_id}")
+            rows.append(row)
+            tails.append(stored_tails[i] if i < len(stored_tails) else [])
+            continue
+        findings += [asdict(f) for f in _run_one(g, input_id, mod, repo, args, tracked, log)]
+        rows.append(dict(_gate_row(g, input_id), fresh=True))
+        tails.append(_tail(g, mod))
+    record = dict(src, runId=log.run_id, branch=branch, gatesFrom=source, gates=rows,
+                  findings=findings, cached=True, sourceRun=entry.get("runId", "?"),
+                  cacheKey=key, cachedAt=_dt.datetime.now().isoformat(timespec="seconds"),
+                  surveyed=src.get("date", ""), ageMinutes=round(age / 60))
+    _write_record(record, findings, repo, args, log)
+    code = _exit_of(rows)
+    print(render(record, tails, mod))
+    log(_verdict_line(record, code))
+    return code
+
+
+def render(record: dict, tails: list[list[str]], mod) -> str:
+    """The survey's output, fresh or cached. A cached one says so on its first line, with the run
+    it came from, so it is never taken for a run."""
+    rows = record["gates"]
+    findings = [Finding(**{k: v for k, v in f.items() if k in Finding.__dataclass_fields__})
+                for f in record.get("findings", [])]
+    short = (record.get("head") or "")[:7] or "HEAD"
+    failed = [r for r in rows if r["status"] == "FAIL"]
+    unchecked = [r for r in rows if r["status"] in ("SKIP", "MANUAL")]
+    cached = record.get("cached")
+    fresh = [r["name"] for r in rows if r.get("fresh")]
+    if cached:
+        when = str(record.get("surveyed", "")).replace("T", " ")[:16]
+        origin = (f"surveyed {when} by run {record['sourceRun']} (key {record['cacheKey'][:12]}, "
+                  f"{record.get('ageMinutes', 0)} min old)")
+        also = (f"; {', '.join(f'`{n}`' for n in fresh)} has `\"cache\": false` and ran fresh"
+                if fresh else "")
+    if not failed and not unchecked:
+        if not cached:
+            return (f"Phase -1: nothing to remediate — all {len(rows)} gate(s) green on the untouched "
+                    f"base ({short}); write `None — every local gate is green on the untouched base "
+                    f"({short}).` in the spec's Pre-existing gate failures section, and start Phase 0.")
+        day = str(record.get("surveyed", ""))[:10]
+        ran = f"; {', '.join(fresh)} run fresh" if fresh else ""
+        return (f"Phase -1: nothing to remediate — CACHED, not re-run: all {len(rows)} gate(s) were "
+                f"green on the untouched base ({short}), {origin}{also}. Write `None — every local "
+                f"gate was green on the untouched base ({short}), surveyed {day} (cached result of "
+                f"run {record['sourceRun']}{ran}).` in the spec's Pre-existing gate failures "
+                "section, and start Phase 0. `--fresh` re-runs it.")
+    branch = record.get("branch") or "HEAD"
+    untracked = record.get("untracked") or 0
+    if cached:
+        head_line = (f"baseline-gates — CACHED, not re-run: survey of the untouched base {short} on "
+                     f"{branch}, {origin}{also}. `--fresh` re-runs it.")
+    else:
+        head_line = f"baseline-gates — survey of the untouched base {short} on {branch}"
+    out = [head_line + (f" ({untracked} untracked file(s) present)" if untracked else ""),
+           f"Gates from: {record.get('gatesFrom', '')}", ""]
+    for r in rows:
+        secs = f"{r['seconds']:.1f}s" if r.get("seconds") is not None else "–"
+        out.append(f"- {r['name']}: {r['status']} ({secs})" + (f" — {r['note']}" if r.get("note") else "")
+                   + (" (ran fresh: cache false)" if cached and r.get("fresh") else ""))
     if failed:
         out += ["", f"Pre-existing gate failures ({len(findings)} finding(s) in {len(failed)} gate(s)); "
                     "paste into the spec's `## Pre-existing gate failures` section:", "",
@@ -313,17 +611,13 @@ def survey(args, log: RunLog) -> int:
                    "it once, at sign-off.")
     if unchecked:
         out.append("")
-        out.append("Not a full survey: " + ", ".join(f"{g.name} ({g.status})" for g in unchecked)
+        out.append("Not a full survey: " + ", ".join(f"{r['name']} ({r['status']})" for r in unchecked)
                    + ". For a SKIP, install the missing toolchain and re-run; for a MANUAL gate, judge "
                      "its output against its expect.")
-    for g in failed:
-        tail = g.output.rstrip().splitlines()[-mod.TAIL_LINES:]
-        if tail:
-            out += ["", f"--- {g.name} (last {len(tail)} lines) ---", *tail]
-    print("\n".join(out))
-    code = 1 if failed else 3
-    log(f"  verdict: {'RED' if failed else 'INCOMPLETE'}: {len(failed)} failed, {len(unchecked)} not checked")
-    return code
+    for r, tail in zip(rows, tails):
+        if r["status"] == "FAIL" and tail:
+            out += ["", f"--- {r['name']} (last {len(tail)} lines) ---", *tail]
+    return "\n".join(out)
 
 
 # --------------------------------------------------------------------------- scope
@@ -463,6 +757,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="mode", required=True)
     s = sub.add_parser("survey", help="run every gate on the untouched base and record each failure")
     s.add_argument("--timeout", type=float, default=None, help="per-gate timeout in seconds")
+    s.add_argument("--fresh", action="store_true",
+                   help="run every gate even if a cached survey matches, and replace the cached one")
+    s.add_argument("--cache-clear", action="store_true",
+                   help="delete every cached survey for this clone, and run nothing")
     c = sub.add_parser("scope", help="check Phase -1 changed only what its findings name")
     c.add_argument("--since", help="the surveyed commit (default: the record's)")
     c.add_argument("--also", action="append", metavar="PATH",
@@ -473,9 +771,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+    extra = {}
+    if args.mode == "survey":
+        extra["cache"] = ("clear" if args.cache_clear else "fresh" if args.fresh else
+                          "off" if os.environ.get(CACHE_ENV, "").strip().lower() == "off" else "on")
     log.start("baseline-gates", Path(args.repo) if args.repo else None, mode=args.mode,
               config="given" if args.config else "(resolved)",
-              record="given" if args.record else "(git dir)")
+              record="given" if args.record else "(git dir)", **extra)
     try:
         code = survey(args, log) if args.mode == "survey" else scope(args, log)
     except UsageError as exc:

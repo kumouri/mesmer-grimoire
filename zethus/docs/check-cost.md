@@ -617,8 +617,8 @@ merge them in first (F25).
 |---|---|---|---|---|
 | 0, merged (PR #108) | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
 | 1, merged (PR #110) | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
-| 2, in review (PR #113) | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
-| 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
+| 2, merged (PR #113) | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
+| 3, in review (PR #114) | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4, merged (PR #109) | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
 | 5, merged (PR #111) | Gate overlap (§5, question 6), in this order: the input fingerprint on every gate line and in the survey record, from the shared `_gate_inputs.py` (5.3); one gate resolver, its discovered list reused while its key matches (5.2); `--reuse-fetch` and the checkpoint file in `base-freshness`, and the PR-description skill's two lookups passing it (5.1); `check-cost.py`'s counts of all three; the amendment to `base-freshness-cadence.md`. Stacked on Phase 1's PR | A follow-up lookup at a checkpoint makes no fetch. A repeat resolution of a discovered list is a reuse. No verdict, exit code or gate changes | Phase 1 pushed | The tests in [Test plan](#test-plan); `check-cost.py` over fixture logs |
 
@@ -921,6 +921,71 @@ merged):
 - The section is not cut by the line limit, and adds 6 to 21 lines to a report, 10 for sessions
   with no Zethus script. Two tests that pin where cuts begin, at 50 and 46 lines, now use 60 and
   56.
+
+**Phase 3** (the survey cache, questions 1 and 2; PR #114, built on `develop` once Phases 0, 1, 2,
+4 and 5 had merged):
+
+- **The key** is `survey_key()` in `_gate_inputs.py`, from the parts Phase 5's fingerprint already
+  reads (`RunInputs`, `toolchain_part`), so the two can't drift. Its parts: `head`, `tree`,
+  `untracked` (count and the hash of names and sizes), `gates` (the gate signature, which holds
+  each gate's name, argv, expected exit, source and MANUAL flag, and the timeout), `config`,
+  `python`, one `toolchain <gate>` per gate, and `baseline-gates.py` and `run-local-gates.py`, each
+  a hash of the script's bytes (`file_hash`). The parts are stored with the entry, so a miss
+  names the ones that differed: `cache: miss (key changed: untracked)`.
+- **The store**: `zethus/baseline-cache/<key>.json` under the clone's common git directory, found
+  from the files under `.git` with no git process. An entry holds the version, the key and its
+  parts, the run id, the time, the exit code, the full record and each failed gate's output tail.
+  It is written with `write_json_atomic`, a temporary file and a rename. An entry older than the
+  cache age, or one that can't be read, is deleted by the next survey that uses the cache.
+- **A hit** prints `CACHED, not re-run` with the source run, the time it was surveyed, the key and
+  its age, and exits with the stored code. Green is one line, holding the cached `None —`
+  sentence. Red is the stored table and output tails under a `CACHED, not re-run` first line. The
+  record gets the stored results, marked `cached: true`, with `sourceRun`, `cacheKey`, `surveyed`,
+  `cachedAt` and `ageMinutes`. `runId` and `branch` are the run that wrote it, so a second worktree
+  on another branch records its own branch. `scope` reads a cached record like any other.
+- **Logged first.** `cache: key <key>` on every survey that reached its gates, then one of
+  `cache: hit from run <id> (<n>s old, key …)`, `cache: miss (<why>)`, `cache: bypassed (--fresh)`
+  or `cache: off (<why>)`, and `cache: stored`, `cache: not stored (…)` or `cache: deleted …`. A
+  hit logs each gate as `gate <name>: cached <status> from run <id> input=…` and its verdict as
+  `verdict: CACHED from run <id>: …`. Neither matches a gate execution or a `verdict: RED` line, so
+  `check-cost.py` counts no gate run and no catch for a hit. The start line gains
+  `cache=on|fresh|off|clear`.
+- **Bypasses.** `--fresh` skips the lookup and replaces the entry. `$ZETHUS_BASELINE_CACHE=off` and
+  `baselineGates.cache: false` neither read nor write it. A gate with `"cache": false` runs fresh
+  on a hit and its result replaces the stored one in the output and the record, which marks it
+  `fresh`. The cached sentence then says which gates ran fresh. `--cache-clear` deletes every entry.
+- **Bounds.** An exit-3 survey is never stored, and a fresh exit 3 deletes the entry for its key.
+  `baselineGates.cacheHours` sets the age, 24 by default.
+- **`check-cost.py`** groups fresh survey runs by cache key, and older ones by commit and gate
+  signature as before. A hit is never a repeat, and the footnote says so. *Survey cache (Phase 3)*
+  lists fresh runs and fresh repeats on one key, the target being none; cached hits; misses, by
+  each part that missed; and runs that bypassed the cache or had it off. `--json` has the same
+  counts under `survey-cache`.
+- **The spec skills and templates.** Both write-spec skills and both spec templates give the
+  cached form of the `None —` sentence and say a cached result is never written as a fresh run.
+  `phase-minus-one.md`'s first rule and `pre-push-gates` say the pre-push gates never reuse it.
+  The addendum to `run-once-per-phase.md` now says where it is enforced.
+- **Version** 0.35.0, in `zethus/plugin.json` and the Copilot marketplace entry.
+
+**Departures, each small.**
+
+- `--cache-clear` deletes every entry and exits 0 without running a gate. The design said it
+  deletes the entries and didn't say whether a survey follows. Clearing and then surveying is
+  `--cache-clear`, then `survey`.
+- The key also holds the tree id, from the shared parts. A survey refuses tracked changes, so it
+  adds nothing to the commit, but it keeps the key's parts the fingerprint's. The key is the first
+  24 characters of the SHA-256, not all 64, to keep the file name short under a deep git
+  directory.
+- The toolchain is one part per gate, `toolchain <gate>`, rather than one part for all of them, so
+  a miss names the gate whose tool changed.
+- A miss on another commit says `no entry for this commit`. The parts are compared with the newest
+  entry for the same commit, as the design said, and with none there is nothing to compare.
+- `"cache": false` is read in `gates.mandatedChecks` too. A value that isn't a boolean, and a
+  `cacheHours` that isn't a number above 0, are usage errors, exit 2, found before the tree is
+  checked. When every gate has `"cache": false`, the survey neither looks up nor stores.
+- On a hit with a gate that has `"cache": false`, the entry is not rewritten: its other gates'
+  results keep their original age.
+- A fresh survey's record gains `cacheKey` too, so a record says which key it was surveyed under.
 
 ## Pre-existing gate failures
 

@@ -27,10 +27,14 @@ numbers can be recomputed from the logs rather than quoted:
 duration is its first to last line, shown with ``~``. A run with no start line, or a hook row with
 no ``ms``, has no duration: ``unavailable``, never zero.
 
-**Repeats.** ``baseline-gates`` survey runs are grouped by commit and gate signature (older lines:
-the commit from ``tree: clean … at`` and the gate commands); runs without both are not matchable,
-and the footnote counts them. A later cache (Phase 3) logs ``cache: hit`` lines, counted as cached
-hits. Other scripts' runs are grouped by mode and commit where the start line has a commit.
+**Repeats.** ``baseline-gates`` survey runs are grouped by their cache key (``cache: key``, Phase 3),
+else by commit and gate signature (older lines: the commit from ``tree: clean … at`` and the gate
+commands); runs without either are not matchable, and the footnote counts them. A run that was a
+cache hit (``cache: hit``) ran no gate, so it is a cached hit, never a repeat, and its reused
+verdict (``verdict: CACHED …``) is not a catch. *Survey cache (Phase 3)* lists the fresh runs, the
+fresh repeats on one key (the target is none), the hits, the misses by the part of the key that
+missed, and the runs that bypassed the cache (``--fresh``) or had it off. Other scripts' runs are
+grouped by mode and commit where the start line has a commit.
 
 **ADR runs** are split into ``--deciders`` given explicitly, the test suite's fingerprint (F13),
 and resolved; and into written whole with ``--body-file`` and without (Phase 4). Refused runs are
@@ -100,6 +104,9 @@ KV_RE = re.compile(r"\b([\w-]+)=(\S+)")
 TREE_RE = re.compile(r"^\s+tree: clean .* at (\S+) on ")
 GATE_CMD_RE = re.compile(r"^\s+gate (.+?): run `(.*)` \(")
 SIGNATURE_RE = re.compile(r"^\s+gates: signature (\w+)")
+CACHE_KEY_RE = re.compile(r"^\s+cache: key (\w+)")
+CACHE_MISS_RE = re.compile(r"^\s+cache: miss \((.*)\)$")
+CACHE_SKIP_RE = re.compile(r"^\s+cache: (bypassed|off) \((.*)\)$")
 GATE_RESULT_RE = re.compile(r"^\s+gate (.+?): (PASS|FAIL|SKIP|MANUAL) in (\S+) exit \S+"
                             r"(?: input=(\S+))?")
 LIST_RE = re.compile(r"^\s+gates: list (from config|discovered|reused)")
@@ -233,11 +240,74 @@ def script_row(name: str, path: Path, since: str | None, catch) -> Row:
     return row
 
 
+def _hit(msgs: list[str]) -> bool:
+    return any(m.lstrip().startswith("cache: hit") for m in msgs)
+
+
+def survey_cache(path: Path, since: str | None) -> dict:
+    """*How to re-measure*, step 2: the survey runs by what the cache did. ``fresh`` ran its gates,
+    ``fresh_repeats`` are fresh runs on a key an earlier fresh run had (the target is none),
+    ``misses`` counts each part of the key that missed (or the reason, when no part did)."""
+    out = {"fresh": 0, "fresh_repeats": 0, "hits": 0, "misses": 0, "missed": {},
+           "bypassed": 0, "off": 0, "keyed": 0}
+    runs, _ = read_runs(path, since)
+    seen: dict[str, int] = {}
+    for run in runs.values():
+        start = next((START_RE.match(m) for m in run.msgs if START_RE.match(m)
+                      and START_RE.match(m).group(1) == "baseline-gates"), None)
+        if start is None or dict(KV_RE.findall(start.group(2))).get("mode") != "survey":
+            continue
+        key = next((CACHE_KEY_RE.match(m).group(1) for m in run.msgs if CACHE_KEY_RE.match(m)), None)
+        if key is None:
+            continue                      # before Phase 3, or refused before the key was taken
+        out["keyed"] += 1
+        if _hit(run.msgs):
+            out["hits"] += 1
+            continue
+        if not any(GATE_RESULT_RE.match(m) for m in run.msgs):
+            continue                      # stopped before any gate ran
+        out["fresh"] += 1
+        out["fresh_repeats"] += key in seen
+        seen[key] = seen.get(key, 0) + 1
+        for m in run.msgs:
+            miss, skip = CACHE_MISS_RE.match(m), CACHE_SKIP_RE.match(m)
+            if miss:
+                out["misses"] += 1
+                why = miss.group(1)
+                if why.startswith("key changed: "):
+                    parts = why[len("key changed: "):].split(", ")
+                else:
+                    parts = ["older than the cache age" if why.startswith("older than ") else why]
+                for part in parts:
+                    out["missed"][part] = out["missed"].get(part, 0) + 1
+            elif skip:
+                out["bypassed" if skip.group(1) == "bypassed" else "off"] += 1
+    return out
+
+
+def render_survey_cache(c: dict) -> list[str]:
+    missed = ", ".join(f"{part} {_num(n)}" for part, n in
+                       sorted(c["missed"].items(), key=lambda kv: (-kv[1], kv[0])))
+    return [
+        "Survey cache (Phase 3), baseline-gates survey runs with a cache key:",
+        f"- fresh runs {_num(c['fresh'])}, of them {_num(c['fresh_repeats'])} on a key an earlier "
+        "fresh run had (the target is none);",
+        f"- cached hits {_num(c['hits'])}, run no gate;",
+        f"- misses {_num(c['misses'])}" + (f", by the part that missed: {missed}" if missed else "")
+        + f"; bypassed with --fresh {_num(c['bypassed'])}, cache off {_num(c['off'])}.",
+    ]
+
+
 def repeat_key(name: str, fields: dict, msgs: list[str]) -> tuple | None:
     """What makes two runs the same run on the same commit, or ``None`` when it can't be told."""
     if name == "baseline-gates":
         if fields.get("mode", "survey") != "survey" and "mode" in fields:
             return None
+        if _hit(msgs):
+            return None                   # ran no gate: a cached hit, not a repeat
+        key = next((CACHE_KEY_RE.match(m).group(1) for m in msgs if CACHE_KEY_RE.match(m)), None)
+        if key is not None:
+            return ("key", key)
         head = next((TREE_RE.match(m).group(1) for m in msgs if TREE_RE.match(m)), None)
         if head is None and fields.get("head", "-") != "-":
             head = fields["head"]
@@ -557,6 +627,7 @@ def measure(logs: Path, since: str | None = None) -> tuple[list[Row], dict]:
         rows.append(script_row(name, logs / log, since,
                                lambda msgs, code: code == "1"))
     extra["overlap"] = overlap(logs, since)
+    extra["survey-cache"] = survey_cache(logs / "baseline-gates.log", since)
     return rows, extra
 
 
@@ -593,9 +664,11 @@ def render(rows: list[Row], extra: dict, since: str | None) -> str:
     out += ["| " + " | ".join(cells(r)) + " |" for r in rows]
     bg = next(r for r in rows if r.check == "baseline-gates")
     if bg.repeats is not None:
+        hits = bg.cached or 0
         out += ["", f"*{bg.repeats} repeats among the {bg.matchable} baseline-gates runs whose "
-                    f"commit and gate commands both matched; the other {bg.runs - bg.matchable} "
-                    "runs lacked the identifiers to match."]
+                    f"commit and gate commands both matched; the other {bg.runs - bg.matchable - hits} "
+                    "runs lacked the identifiers to match."
+                + (f" The {hits} cached hit(s) ran no gate, so none is a repeat." if hits else "")]
     adr = extra.get("new-adr", {})
     problems = adr.get("problems", {})
     out += ["", f"new-adr writes: {_num(adr.get('given', 0))} with --deciders given explicitly "
@@ -607,6 +680,8 @@ def render(rows: list[Row], extra: dict, since: str | None) -> str:
                if problems else "") + "."]
     if "adr-edits" in extra:
         out += [""] + render_adr_edits(extra["adr-edits"])
+    if extra.get("survey-cache", {}).get("keyed"):
+        out += [""] + render_survey_cache(extra["survey-cache"])
     if "overlap" in extra:
         out += [""] + render_overlap(extra["overlap"])
     out += ["", "~ marks whole-second stamps (lines from before Phase 0); unavailable means the log "

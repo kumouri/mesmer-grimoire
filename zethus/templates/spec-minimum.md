@@ -48,7 +48,11 @@ recommend and why in one line each.
 
 > Phase -1. What every local gate reported on the untouched base, before any edit, from
 > `baseline-gates.py survey` at Stage 0. If every gate was green, write
-> `None — every local gate is green on the untouched base (<sha>).` Otherwise paste its table: one
+> `None — every local gate is green on the untouched base (<sha>).` If the survey says
+> `CACHED, not re-run`, it reused a matching survey of the same base, and you write the
+> cached form it prints, naming the run it came from: `None — every local gate was green
+> on the untouched base (<sha>), surveyed <date> (cached result of run <id>).` Otherwise
+> paste its table: one
 > row per gate, file and rule. `fix` means Phase -1 fixes it, in its own branch and PR (or its own
 > commit series), before Phase 0. `ask` is only for a failure that can't be fixed safely (a failing
 > test whose fix needs a decision, a gate needing a credential); give it a *Gate remediation* row

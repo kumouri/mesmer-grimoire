@@ -38,6 +38,12 @@
     "stallMinutes": 10
   },
 
+  "_baselineGatesReadme": "The Stage 0 survey (baseline-gates.py survey) reuses a result whose every input matches one already run: the commit, the untracked files, the gate list, this file's bytes, the toolchain and the two scripts. It says CACHED, not re-run, with the run it came from. cache:false turns that off; cacheHours (default 24) is how long a result is reused. A gate in gates.steps with \"cache\": false always runs. run-local-gates never reuses anything. See docs/check-cost.md.",
+  "baselineGates": {
+    "cache": true,
+    "cacheHours": 24
+  },
+
   "adr": {
     "dir": "docs/adr"
   },
