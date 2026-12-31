@@ -41,6 +41,14 @@ the oldest, and a line when the line limit shortened it. The limit cuts detail r
 breakdowns, the per-session table), never a definition: every fired pattern's definition is in an
 appendix at the end, which the limit doesn't count.
 
+**Time by stage** (docs/check-cost.md §2) gives agent time and waiting time per Zethus stage, inferred
+from the scripts run, with no marker step. ``action`` looks a shell command up in ``STAGE`` (a Zethus
+script and subcommand), or finds a test runner or ``gh pr create``, and keeps only the stage it starts
+(``Action.stage``). ``stage_marks`` turns those, and code edits, into when each stage started, and
+``stage_time`` splits each exchange's span at them and credits each wait to the stage the agent
+stopped in. A session that ran no Zethus script is *no stage seen*, never zero, and one whose store
+keeps no time per step (VS Code) is *time unknown*. How it is counted is a second appendix.
+
 **Read-only.** Sessions are opened for reading. No network, nothing spawned, and nothing written but
 the report and the checked run log (hence no bytecode cache for the shared helpers). A session that
 can't be parsed appears as "could not read", never as a clean session with no failures. A file with
@@ -123,6 +131,27 @@ NON_VERIFY_HEADS = {
     "get-content", "get-childitem", "set-content", "add-content", "test-path", "select-string",
     "copy-item", "move-item", "remove-item", "new-item", "set-location", "write-host",
 }
+# Zethus's stages, for *Time by stage* (check-cost.md §2, question 3: inferred from the scripts run).
+ORIENT, RESEARCH, SPEC, SIGNOFF, IMPLEMENT, TESTS, DOCS, GATES, PR = (
+    "Orient", "Research", "Spec", "Sign-off wait", "Implement", "Tests", "Docs", "Gates", "PR")
+STAGES = (ORIENT, RESEARCH, SPEC, SIGNOFF, IMPLEMENT, TESTS, DOCS, GATES, PR)
+BEFORE, NO_STAGE = "Before the first stage", "No stage seen"
+# Exact lookup, like ``CATEGORY``: a Zethus script's name, and its subcommand where only one of them
+# marks a stage, to the stage it starts. Only the stage leaves ``action``; the command is dropped there.
+STAGE = {
+    ("base-freshness", None): ORIENT,
+    ("identity", None): ORIENT,
+    ("baseline-gates", "survey"): ORIENT,
+    ("new-spec", None): SPEC,
+    ("docs-pointer-check", None): DOCS,
+    ("run-local-gates", None): GATES,
+}
+# A test runner in a command's head, as ``(head, the words after it)``; ``None`` takes any words.
+TEST_RUNNERS = {
+    "pytest": None, "py.test": None, "mvn": ("test",), "mvnw": ("test",), "gradle": ("test",),
+    "gradlew": ("test",), "npm": ("test",), "go": ("test",), "cargo": ("test",), "dotnet": ("test",),
+}
+PYTHONS = {"python", "python3", "py"}
 STILL_RUNNING_RE = re.compile(r"still running|<status>running|status: running", re.I)
 COPILOT_TRAILER_RE = re.compile(r"<shellId: \S+ completed with exit code (\d+)>")
 CODEX_EXIT_RE = re.compile(r"^Exit code: (\d+)|^Process exited with code (\d+)|\"exit_code\":\s*(\d+)", re.M)
@@ -153,15 +182,49 @@ class Action:
     poll: bool = False
     bg_done: bool = False
     doc_only: bool = False
+    stage: str = ""         # the stage this command starts (``STAGE``, a test runner, ``gh pr create``)
 
 
-def _heads(command: str) -> list[str]:
-    heads = []
+def _segments(command: str) -> list[list[str]]:
+    """Each command in a line, as its words, with leading ``NAME=value`` settings dropped."""
+    out = []
     for segment in re.split(r"&&|\|\||;|\n", command):
         words = [w for w in segment.strip().split() if "=" not in w.split("/")[0]]
         if words:
-            heads.append(re.split(r"[\\/]", words[0].strip("\"'&"))[-1].lower().removesuffix(".exe"))
-    return heads
+            out.append(words)
+    return out
+
+
+def _base(word: str) -> str:
+    return re.split(r"[\\/]", word.strip("\"'&"))[-1].lower().removesuffix(".exe")
+
+
+def _heads(command: str) -> list[str]:
+    return [_base(words[0]) for words in _segments(command)]
+
+
+def _stage_of(command: str) -> str:
+    """The stage a shell command starts, or ``""``: the first segment that names one decides."""
+    for words in _segments(command):
+        names = [_base(w) for w in words]
+        head = names[0]
+        script = next((i for i, n in enumerate(names) if n.endswith(".py")), None)
+        if script is not None:
+            name = names[script].removesuffix(".py")
+            sub = names[script + 1] if script + 1 < len(names) else None
+            found = STAGE.get((name, sub)) or STAGE.get((name, None))
+            if found:
+                return found
+        if head == "gh" and names[1:3] == ["pr", "create"]:
+            return PR
+        if head in PYTHONS and len(names) > 2 and names[1] == "-m" and names[2] in ("pytest", "unittest"):
+            return TESTS
+        if head in TEST_RUNNERS:
+            wanted = TEST_RUNNERS[head]
+            rest = [n for n in names[1:] if not n.startswith("-")]
+            if wanted is None or rest[:1] == list(wanted) or (head == "npm" and rest[:2] == ["run", "test"]):
+                return TESTS
+    return ""
 
 
 def action(tool: str, start: float | None, end: float | None = None, command: str | None = None,
@@ -190,7 +253,8 @@ def action(tool: str, start: float | None, end: float | None = None, command: st
         verifies=category == SHELL and outcome != PARSER and any(h not in NON_VERIFY_HEADS for h in heads),
         background=background, poll=name in POLL_TOOLS,
         bg_done=name in POLL_TOOLS and not STILL_RUNNING_RE.search(output),
-        doc_only=bool(path) and Path(path).suffix.lower() in DOC_SUFFIXES)
+        doc_only=bool(path) and Path(path).suffix.lower() in DOC_SUFFIXES,
+        stage=_stage_of(command) if category == SHELL and command else "")
 
 
 ASK, SAY, ACT, BREAK, TURN_END, BG_DONE = "ask", "say", "act", "interrupt", "turn-end", "bg-done"
@@ -789,12 +853,13 @@ class Store:
     roots: object
     find: object
     parse: object
+    timed: bool = True       # records a time for each step, so *Time by stage* can count it
 
 
 STORES = (
     Store("copilot-cli", True, _copilot_roots, _copilot_find, parse_copilot_events),
     Store("jetbrains", False, lambda: [Path.home() / ".copilot" / "jb"], _jetbrains_find, parse_copilot_events),
-    Store("vscode", False, _vscode_roots, _vscode_find, parse_vscode),
+    Store("vscode", False, _vscode_roots, _vscode_find, parse_vscode, timed=False),
     Store("claude-code", True, _claude_roots,
           lambda root: [[p] for p in root.glob("projects/*/*.jsonl") if not p.name.startswith("agent-")],
           parse_claude),
@@ -957,6 +1022,7 @@ class Session:
     seconds: int = 0
     malformed: int = 0
     exchanges: list[Exchange] = field(default_factory=list)
+    timed: bool = False     # its store records a time per step, and this session has times
 
 
 def _span(events: list[Ev]) -> tuple[float | None, float | None]:
@@ -992,7 +1058,8 @@ def read_session(candidate: Candidate, label: int, stall_seconds: float) -> tupl
         reading = READ_OK if candidate.store.verified else READ_UNVERIFIED
     date = dt.datetime.fromtimestamp(first).astimezone().date() if first is not None else None
     seconds = int(last - first) if first is not None and last is not None else 0
-    return Session(label, reading, "", date, first, seconds, parsed.malformed, exchanges), title
+    timed = candidate.store.timed and first is not None
+    return Session(label, reading, "", date, first, seconds, parsed.malformed, exchanges, timed), title
 
 
 # ------------------------------------------------------------------------------- patterns
@@ -1220,6 +1287,114 @@ def analyse(sessions: list[Session]) -> tuple[dict[str, dict[int, int]], Counter
     return results, prior, soon
 
 
+# ------------------------------------------------------------------------------- time by stage
+
+def _signal(act: Action) -> str:
+    """The stage an action points to: its command's (``Action.stage``), or Implement for a code edit."""
+    if act.stage:
+        return act.stage
+    return IMPLEMENT if act.category == EDIT and not act.doc_only else ""
+
+
+def _move(current: str | None, signal: str) -> str | None:
+    """The stage after one action. Nothing but a Zethus script starts the first stage. An Orient
+    script restarts Orient only after a PR, since later in the work it is pre-push's check or a
+    lookup. A test runner starts Tests once implementing has begun."""
+    if not signal:
+        return current
+    if signal == ORIENT:
+        return ORIENT if current in (None, ORIENT, PR) else current
+    if signal == TESTS:
+        return TESTS if current in (IMPLEMENT, TESTS, DOCS, GATES, PR) else current
+    if signal == IMPLEMENT:
+        return IMPLEMENT if current is not None else None
+    return signal
+
+
+def stage_marks(s: Session) -> list[tuple[float, str]]:
+    """When each stage started in ``s``, in order, as ``(time, stage)``. Research is not a script: it
+    starts where the last Orient script of a run ended, if the next stage hasn't started by then."""
+    marks: list[tuple[float, str]] = []
+    current: str | None = None
+    orient_end: float | None = None
+    at: float | None = None
+    for ex in s.exchanges:
+        at = ex.start if ex.start is not None else at
+        for act in ex.actions:
+            at = act.start if act.start is not None else at
+            if at is None:
+                continue
+            signal = _signal(act)
+            new = _move(current, signal)
+            if new != current:
+                if current == ORIENT and orient_end is not None and orient_end < at:
+                    marks.append((orient_end, RESEARCH))
+                marks.append((at, new))
+                current, orient_end = new, None
+            if signal == ORIENT and current == ORIENT:
+                end = act.end if act.end is not None else at
+                orient_end = end if orient_end is None else max(orient_end, end)
+    if current == ORIENT and orient_end is not None:
+        marks.append((orient_end, RESEARCH))
+    return marks
+
+
+@dataclass
+class StageTime:
+    """Seconds of agent time and waiting time per stage, and the sessions each was seen in."""
+    agent: Counter = field(default_factory=Counter)
+    waiting: Counter = field(default_factory=Counter)
+    seen: dict[str, set[int]] = field(default_factory=lambda: {k: set() for k in (*STAGES, BEFORE, NO_STAGE)})
+    staged: int = 0         # timed sessions in which a stage was seen
+    unknown: int = 0        # sessions with exchanges and no time per step
+
+
+def stage_time(sessions: list[Session]) -> StageTime:
+    """*Time by stage*: each exchange's span split at the stage marks inside it, and each gap to the
+    next ask credited to the stage the agent stopped in, as Sign-off wait when that was Spec."""
+    out = StageTime()
+    for s in sessions:
+        if not s.exchanges:
+            continue
+        if not s.timed:
+            out.unknown += 1
+            continue
+        marks = stage_marks(s)
+        times = [t for t, _ in marks]
+        if marks:
+            out.staged += 1
+            for _, stage in marks:
+                out.seen[stage].add(s.label)
+        else:
+            out.seen[NO_STAGE].add(s.label)
+
+        def in_force(t: float) -> str:
+            i = sum(1 for m in times if m <= t)
+            return marks[i - 1][1] if i else (BEFORE if marks else NO_STAGE)
+
+        before = 0.0
+        for ex in s.exchanges:
+            if ex.start is None or ex.end is None:
+                continue
+            cuts = [ex.start, *(t for t in times if ex.start < t < ex.end), ex.end]
+            for a, b in zip(cuts, cuts[1:]):
+                stage = in_force(a)
+                out.agent[stage] += max(0.0, b - a)
+                before += max(0.0, b - a) if stage == BEFORE else 0.0
+        for ex, after in zip(s.exchanges, s.exchanges[1:]):
+            if ex.end is None or after.start is None:
+                continue
+            stage = in_force(ex.end)
+            stage = SIGNOFF if stage == SPEC else stage
+            out.waiting[stage] += max(0.0, after.start - ex.end)
+            before += max(0.0, after.start - ex.end) if stage == BEFORE else 0.0
+            if stage == SIGNOFF:
+                out.seen[SIGNOFF].add(s.label)
+        if before:
+            out.seen[BEFORE].add(s.label)
+    return out
+
+
 # ------------------------------------------------------------------------------- the report
 
 WIDTH = 100
@@ -1272,7 +1447,34 @@ TEMPLATES = {
     "count_only": "{name}: count {n}.",
     "not_seen": "Not seen: {names}",
     "h_defs": "## What each fired pattern means",
+    "h_stages": "## Time by stage",
+    "st_approx": "Approximate: stages are inferred from the Zethus scripts each session ran. See the end.",
+    "st_head": "| Stage | Agent time | Waiting time | Sessions |",
+    "st_rule": "|---|---|---|---|",
+    "st_row": "| {stage} | {dur} | {dur} | {n} |",
+    "st_not_seen": "Stages not seen: {stages}",
+    "st_unknown": "Time unknown, so not in the table: {n} sessions, with no time recorded for each step.",
+    "h_stage_defs": "## How time by stage is counted",
 }
+# *Time by stage*'s reading, at the end with the definitions, where the line limit never cuts it.
+STAGE_NOTES = (
+    "Orient starts at base-freshness, identity.py or a baseline-gates survey, and Research starts",
+    "when the last of them ends. Spec starts at new-spec, Docs at docs-pointer-check, Gates at",
+    "run-local-gates and PR at gh pr create. A code edit starts Implement, and a test runner's",
+    "command after that starts Tests: pytest, unittest, or mvn, gradle, npm, go, cargo or dotnet test.",
+    "An Orient script later in the work changes nothing, unless it follows a PR: then it is new work.",
+    "Agent time runs from an ask to the last thing recorded before the next ask, and counts toward",
+    "the stage in force at each moment. Waiting time runs from there to the next ask, and counts",
+    "toward the stage the agent stopped in.",
+    "Sign-off wait is the waiting after a spec was written and before anything was implemented, so",
+    "Spec itself has no waiting time.",
+    "Before the first stage is a session's time before its first Zethus script. No stage seen is a",
+    "session that ran no Zethus script: its time is counted there, never as zero.",
+    "Time unknown is a session whose store records no time for each step. A session that could not",
+    "be read, or had no exchanges, is in none of these.",
+    "How to read it: approximate. A stage begins where its script ran, not where the work turned, so",
+    "time spent before a script ran counts toward the stage before it.",
+)
 # The run log's lines, checked like the report's (``ReviewLog``). One line per step.
 LOG_TEMPLATES = {
     "start": "session-review: start mode={mode}",
@@ -1283,6 +1485,8 @@ LOG_TEMPLATES = {
     "read": "session-review: read {n}, partly read {n}, could not read {n}, no exchanges {n}",
     "report": "session-review: report {n} lines and {n} lines of definitions, shortened {flag}",
     "written": "session-review: report written",
+    "stages": "session-review: time by stage: {n} sessions with a stage, {n} with no stage seen, {n} with time "
+              "unknown",
     "census": "session-review: census of {n} sessions in {n} rows",
     "refused": "session-review: refused {code}",
     "usage": "session-review: usage error",
@@ -1324,8 +1528,11 @@ _PH = {
     "store": "|".join(re.escape(s.name) for s in STORES),
     "layout": "|".join(re.escape(n) for n in LAYOUTS),
     "version": rf"{VERSION_RE.pattern}|{re.escape(NO_VERSION)}",
+    "stage": "|".join(re.escape(s) for s in (*STAGES, BEFORE, NO_STAGE)),
 }
 _NAMES = rf"(?:{_PH['name']})(?:; (?:{_PH['name']}))*[;.]"
+_STAGE_LIST = rf"(?:{_PH['stage']})(?:; (?:{_PH['stage']}))*[;.]"
+_LISTS = {"names": _NAMES, "stages": _STAGE_LIST}
 
 
 def _template_regex(template: str, with_dates: bool) -> str | None:
@@ -1334,7 +1541,7 @@ def _template_regex(template: str, with_dates: bool) -> str | None:
     out, pos = [], 0
     for m in re.finditer(r"\{(\w+)\}", template):
         out.append(re.escape(template[pos:m.start()]))
-        out.append(_NAMES if m.group(1) == "names" else f"(?:{_PH[m.group(1)]})")
+        out.append(_LISTS.get(m.group(1)) or f"(?:{_PH[m.group(1)]})")
         pos = m.end()
     return "".join(out) + re.escape(template[pos:])
 
@@ -1344,7 +1551,8 @@ def allowed_lines(with_dates: bool) -> re.Pattern:
     parts = [r for t in TEMPLATES.values() if (r := _template_regex(t, with_dates))]
     for p in PATTERNS:
         parts += [re.escape(line) for line in (*p.what, *p.read)]
-    parts += [_PH["sessions"], _NAMES, ""]
+    parts += [re.escape(line) for line in STAGE_NOTES]
+    parts += [_PH["sessions"], _NAMES, _STAGE_LIST, ""]
     return re.compile("|".join(f"(?:{p})" for p in parts))
 
 
@@ -1394,7 +1602,7 @@ def _fill(key: str, table: dict[str, str] | None = None, **values) -> str:
 
 def _wrap(prefix_key: str, words: list[str], sep: str, end: str, **values) -> list[str]:
     """A template ending in a list, wrapped at the width, with the list's own separator."""
-    hole = "sessions" if "{sessions}" in TEMPLATES[prefix_key] else "names"
+    hole = next(h for h in ("sessions", "names", "stages") if f"{{{h}}}" in TEMPLATES[prefix_key])
     lines, current = [], _fill(prefix_key, **values, **{hole: ""})
     for i, word in enumerate(words):
         piece = word + (end if i == len(words) - 1 else sep.rstrip())
@@ -1529,6 +1737,23 @@ def _pairing_lines(sessions: list[Session]) -> list[str]:
     return lines
 
 
+def _stage_lines(timing: StageTime) -> list[str]:
+    """*Time by stage*: one row per stage seen, with agent time, waiting time and its sessions, then
+    the stages not seen. A stage not seen is named, never shown as zero minutes."""
+    lines = ["", TEMPLATES["h_stages"], "", TEMPLATES["st_approx"]]
+    rows = [k for k in (*STAGES, BEFORE, NO_STAGE) if timing.seen[k]]
+    if rows:
+        lines += ["", TEMPLATES["st_head"], TEMPLATES["st_rule"]]
+        lines += [_fill("st_row", stage=k, dur=[_duration(int(timing.agent[k])), _duration(int(timing.waiting[k]))],
+                        n=len(timing.seen[k])) for k in rows]
+        missing = [k for k in STAGES if not timing.seen[k]]
+        if missing:
+            lines += ["", *_wrap("st_not_seen", missing, "; ", ".")]
+    if timing.unknown:
+        lines += ["", _fill("st_unknown", n=timing.unknown)]
+    return lines
+
+
 def render(sessions: list[Session], stall_minutes: int, with_dates: bool, max_lines: int, max_rows: int) -> str:
     """The report, from fixed lines, integers, dates and session labels. Takes no transcript text.
 
@@ -1542,12 +1767,16 @@ def render(sessions: list[Session], stall_minutes: int, with_dates: bool, max_li
     missing = [p.name for p in PATTERNS if not results[p.key]]
     appendix = ["", TEMPLATES["h_defs"], *(line for p in fired for line in _definition_lines(p, stall_minutes))] \
         if fired else []
+    exchanged = any(s.exchanges for s in sessions)
+    stages = _stage_lines(stage_time(sessions)) if exchanged else []
+    if exchanged:
+        appendix += ["", TEMPLATES["h_stage_defs"], "", *STAGE_NOTES]
     readable = any(s.reading in (READ_OK, READ_UNVERIFIED, READ_PARTLY) for s in sessions)
 
     def assemble(levels: list[int], counts_only: bool, cut: list[str]) -> list[str]:
         body = [*_top_lines(sessions), *cut, "", *_head_lines(sessions, with_dates, max_rows, counts_only)]
-        if any(s.exchanges for s in sessions):
-            body += _pairing_lines(sessions)
+        if exchanged:
+            body += _pairing_lines(sessions) + stages
         body += ["", TEMPLATES["h_patterns"]]
         if not fired:
             body += ["", TEMPLATES["none" if readable else "none_read"]]
@@ -1583,11 +1812,13 @@ def render(sessions: list[Session], stall_minutes: int, with_dates: bool, max_li
 
 
 def report_lines(text: str) -> tuple[int, int]:
-    """``(lines the limit counts, lines of the definitions appendix)`` in a rendered report."""
+    """``(lines the limit counts, lines of the appendix)`` in a rendered report. The appendix is the
+    fired patterns' definitions and how *Time by stage* is counted, whichever comes first."""
     lines = text.split("\n")[:-1]
-    if TEMPLATES["h_defs"] not in lines:
+    heads = [lines.index(TEMPLATES[k]) for k in ("h_defs", "h_stage_defs") if TEMPLATES[k] in lines]
+    if not heads:
         return len(lines), 0
-    at = lines.index(TEMPLATES["h_defs"])
+    at = min(heads)
     at -= 1 if at and lines[at - 1] == "" else 0
     return at, len(lines) - at
 
@@ -1799,6 +2030,8 @@ def cmd_scan(args: argparse.Namespace, log: ReviewLog) -> int:
                        + (f": could not read, {session.reason}" if session.reading == READ_NONE else ""))
     tally = Counter(s.reading for s in sessions)
     log("read", n=[tally[READ_OK] + tally[READ_UNVERIFIED], tally[READ_PARTLY], tally[READ_NONE], tally[READ_EMPTY]])
+    timing = stage_time(sessions)
+    log("stages", n=[timing.staged, len(timing.seen[NO_STAGE]), timing.unknown])
     text = render(sessions, lim["stallMinutes"], not args.no_date, lim["maxReportLines"], lim["maxTableRows"])
     try:
         check_report(text, not args.no_date)

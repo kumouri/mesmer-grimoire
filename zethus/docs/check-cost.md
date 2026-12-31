@@ -615,12 +615,12 @@ merge them in first (F25).
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0, in review (PR #108) | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
-| 1, in review (PR #110) | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
-| 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
+| 0, merged (PR #108) | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
+| 1, merged (PR #110) | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
+| 2, in review (PR #113) | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
-| 4, in review (PR #109) | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
-| 5, in review (PR #111) | Gate overlap (§5, question 6), in this order: the input fingerprint on every gate line and in the survey record, from the shared `_gate_inputs.py` (5.3); one gate resolver, its discovered list reused while its key matches (5.2); `--reuse-fetch` and the checkpoint file in `base-freshness`, and the PR-description skill's two lookups passing it (5.1); `check-cost.py`'s counts of all three; the amendment to `base-freshness-cadence.md`. Stacked on Phase 1's PR | A follow-up lookup at a checkpoint makes no fetch. A repeat resolution of a discovered list is a reuse. No verdict, exit code or gate changes | Phase 1 pushed | The tests in [Test plan](#test-plan); `check-cost.py` over fixture logs |
+| 4, merged (PR #109) | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
+| 5, merged (PR #111) | Gate overlap (§5, question 6), in this order: the input fingerprint on every gate line and in the survey record, from the shared `_gate_inputs.py` (5.3); one gate resolver, its discovered list reused while its key matches (5.2); `--reuse-fetch` and the checkpoint file in `base-freshness`, and the PR-description skill's two lookups passing it (5.1); `check-cost.py`'s counts of all three; the amendment to `base-freshness-cadence.md`. Stacked on Phase 1's PR | A follow-up lookup at a checkpoint makes no fetch. A repeat resolution of a discovered list is a reuse. No verdict, exit code or gate changes | Phase 1 pushed | The tests in [Test plan](#test-plan); `check-cost.py` over fixture logs |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -868,6 +868,59 @@ timestamp tick, and a test suite makes exactly those writes. Reading five small 
 what a stat of each would. The gate-list log line says `gates: list from config`, not `gates: from
 config`. `--reuse-fetch` with `--no-fetch` doesn't fetch, as `--no-fetch` says, and reports *NOT
 fetched*.
+
+**Phase 2** (*Time by stage*, question 3; PR #113, built on `develop` once Phases 0, 1, 4 and 5 had
+merged):
+
+- **The lookup.** `action()` sees each shell command, as before, and keeps one more enum,
+  `Action.stage`: the stage that command starts, or nothing. `STAGE` maps a Zethus script's name,
+  and `survey` for `baseline-gates`, to its stage by exact lookup, like `CATEGORY`. A token ending
+  in `.py` is the script, so `python`, `python3`, a call operator or a full path in front changes
+  nothing, and `my-base-freshness.py` is not `base-freshness`. `gh pr create` is PR. A test runner
+  in the head is `pytest`, `python -m pytest` or `python -m unittest`, or `test` after `mvn`,
+  `gradle`, their wrappers, `npm` (and `npm run test`), `go`, `cargo` or `dotnet`. The command's
+  text is dropped there.
+- **The stage machine** (`stage_marks`). Orient starts at the design's three scripts, Spec at
+  `new-spec`, Docs at `docs-pointer-check`, Gates at `run-local-gates` and PR at `gh pr create`.
+  A code edit, an edit of a file that isn't `.md`, `.txt`, `.rst` or `.adoc`, starts Implement,
+  and a test runner after that starts Tests. Research starts where the last Orient script of a run
+  ended. Nothing but a Zethus script starts a session's first stage.
+- **The minutes** (`stage_time`). Each exchange's span, `Exchange.start` to `Exchange.end`, is split
+  at the stage marks inside it, and each piece goes to the stage in force. Each gap to the next ask
+  goes to the stage in force when the exchange ended, as *Sign-off wait* when that was Spec.
+- **The section.** *Time by stage* sits after *What was asked and what happened*: one fixed line
+  saying it is approximate, then a table of agent time, waiting time and sessions for each stage
+  seen, then *Stages not seen* by name. How it is counted is a second appendix after the
+  definitions, *How time by stage is counted*, which the line limit doesn't count either. Its
+  lines are fixed (`STAGE_NOTES`) and checked like the rest, and a stage name is a typed hole.
+- **Time unknown.** A store now says whether it keeps a time per step (`Store.timed`). VS Code's
+  doesn't, so its sessions, and any session with no timestamps at all, are counted on a *Time
+  unknown* line and left out of the table.
+- **Logged first.** `session-review.log` gains `time by stage: <n> sessions with a stage, <n> with
+  no stage seen, <n> with time unknown`, written before the report is rendered.
+- **Version** 0.34.0, in `zethus/plugin.json` and the Copilot marketplace entry.
+
+**Departures, each small.**
+
+- *Research* runs from Orient's end to the next stage's start, whichever that is. The design names
+  Spec's start. A session that takes up work whose spec an earlier session wrote runs no
+  `new-spec`, and its reading before the first edit is research too.
+- An Orient script starts Orient only before any stage or after a PR. `base-freshness` also runs at
+  pre-push, and as a lookup while researching, so later in the work it changes nothing. Pre-push's
+  few seconds of `base-freshness` count toward the stage before Gates.
+- A test runner starts Tests only once Implement has begun, so a baseline run of the tests while
+  orienting is not Tests. A `new-spec` while Spec is in force keeps Spec, which is the design's
+  "the first `new-spec`".
+- *Sign-off wait* is every wait while Spec is in force, since Spec ends at the first
+  implementation. So Spec's own waiting time is always 0, and the appendix says so.
+- Two rows the design didn't list. *Before the first stage* is time in a session before its first
+  Zethus script. *No stage seen* is a session with no Zethus script, with its agent and waiting time
+  rather than a blank, so it is never zero minutes.
+- Times print as whole-minute durations (`1h 4m`), the report's one format for time, rather than
+  bare minutes.
+- The section is not cut by the line limit, and adds 6 to 21 lines to a report, 10 for sessions
+  with no Zethus script. Two tests that pin where cuts begin, at 50 and 46 lines, now use 60 and
+  56.
 
 ## Pre-existing gate failures
 
@@ -1235,7 +1288,9 @@ docstring in Phase 4. Phase 5 adds an
 [amendment to `base-freshness-cadence.md`](base-freshness-cadence.md#amendment-2026-12-30-a-lookup-at-a-checkpoint-reuses-its-fetch)
 for question 6's fetch ruling, and updates the docstrings of `base-freshness.py`,
 `run-local-gates.py`, `baseline-gates.py`, `gate-remediation-check.py` and `check-cost.py`, the
-PR-description skill's two lookups, and the README's rows for those scripts.
+PR-description skill's two lookups, and the README's rows for those scripts. Phase 2 updates
+`session-review.py`'s docstring, the report paragraph and layer 1 of
+`session-review-guarantee.md`, and the README's row for the script.
 
 ## Self-check
 

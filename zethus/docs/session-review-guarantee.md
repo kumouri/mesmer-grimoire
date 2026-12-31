@@ -6,7 +6,7 @@
 | Date | 2026-11-06 |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's request of 2026-11-06, for use in a workplace where transcripts can't leave |
-| Enforced where | [`../scripts/session-review.py`](../scripts/session-review.py) (`action`, `pair`, `render`, `check_report`, `ReviewLog`, `REFUSALS`, `_where`, `census_lines`); [`../skills/session-review/SKILL.md`](../skills/session-review/SKILL.md); `tests/test_zethus_session_review.py` |
+| Enforced where | [`../scripts/session-review.py`](../scripts/session-review.py) (`action`, `STAGE`, `pair`, `render`, `check_report`, `ReviewLog`, `REFUSALS`, `_where`, `census_lines`); [`../skills/session-review/SKILL.md`](../skills/session-review/SKILL.md); `tests/test_zethus_session_review.py` |
 | Supersedes | — |
 | Superseded by | — |
 | Amended | 2026-12-30: the script may write one report plus a checked run log, in the same fixed vocabulary, and every refusal prints to stdout and stderr ([below](#amendment-2026-12-30-one-report-plus-a-checked-run-log)) |
@@ -29,7 +29,7 @@ report, and the design is built to keep it that way.
 
 | Layer | What it does | Where |
 |---|---|---|
-| 1. Strings stop early | `action` and `pair` turn a transcript into enum values, integers, booleans and in-memory hashes. An `Action` and an `Exchange` hold no text. The hashes are salted per process and never written | `action`, `pair` |
+| 1. Strings stop early | `action` and `pair` turn a transcript into enum values, integers, booleans and in-memory hashes. An `Action` and an `Exchange` hold no text. The hashes are salted per process and never written. The stage a shell command starts, for *Time by stage*, is one of a fixed list of stage names, found by exact lookup of a Zethus script's name (`STAGE`), a test runner or `gh pr create` | `action`, `pair` |
 | 2. Fixed text only | `render` builds lines from `TEMPLATES` and `PATTERNS`, filling holes with numbers, dates and session labels. It takes no string from a session | `render` |
 | 3. The check | `check_report` matches every line against regexes built from those same constants. Each hole is typed: digits, a date, a duration, a session label or one of the fixed names. Anything else, or any non-ASCII byte, refuses the write. Its error names no text | `check_report` |
 | 4. Fixed failures, never hidden | Every refusal is a fixed sentence with a code, `R1` to `R8`, and the flag that lifts it, printed to stdout and to stderr. An exception's message can quote a transcript, so it's never printed, and neither is a traceback. An internal error (`R7`) names only the exception's built-in type and the line of the script it was raised from | `main`, `_where`, `read_session` |
@@ -49,6 +49,14 @@ Session 1 is the most recently written. If the line limit shortened the report, 
 says so, and which `--max-lines` shows all of it. The limit cuts session lists, breakdowns and the
 per-session table, never a definition: every fired pattern's definition is in an appendix at the
 end, which the limit doesn't count.
+
+*Time by stage* gives agent time and waiting time per Zethus stage, and how many sessions each
+stage was seen in. Its rows are fixed stage names, whole-minute durations and counts, and how it is
+counted is a second appendix the limit doesn't count either. A session that ran no Zethus script is
+*no stage seen*, and a session whose store keeps no time per step is *time unknown*, so an unknown
+never shows as zero. The stages come from the scripts run, not from anything the agent writes
+([what each check costs](check-cost.md#2-session-review-the-limit-the-lost-reason-and-time-per-stage),
+question 3).
 
 The canary test fills every field an adapter touches with a marker, for every store, then asserts
 that none reaches the report, the scan's output, the census, the run log or any file written. It
