@@ -1,6 +1,6 @@
 # What each check costs: measure it, and stop paying twice
 
-**Status:** SIGNED-OFF (all six [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
+**Status:** SIGNED-OFF (all seven [questions](#questions-for-ceryce) ruled) · **Owner:** Ceryce Armstrong · **Date:** 2026-12-30 · **Related:**
 [`run-once-per-phase.md`](run-once-per-phase.md), [`log-from-the-start.md`](log-from-the-start.md),
 [`phase-minus-one.md`](phase-minus-one.md), [`session-review-guarantee.md`](session-review-guarantee.md),
 [`base-freshness-cadence.md`](base-freshness-cadence.md), [`local-docs.md`](local-docs.md)
@@ -12,7 +12,8 @@
 > [Questions for Ceryce](#questions-for-ceryce). She ruled on all five on 2026-12-30, each is
 > recorded under [Decisions](#decisions), and the design is written to them.
 > Phase 5 was added later on 2026-12-30, from a third measurement and a sixth ruling. Its facts
-> (F28 to F35) are cited at commit `94fe325`, the top of the stack it is built on.
+> (F28 to F35) are cited at commit `94fe325`, the top of the stack it is built on. A seventh
+> ruling, on whether to keep Phase 5's stored gate list, came once its build was measured.
 
 ## The ask
 
@@ -551,7 +552,8 @@ A miss discovers again, replaces the entry, and logs which part differed. A hit 
 **What it buys, honestly.** Discovery costs milliseconds, and checking the key costs nearly as
 much, since it reads the same files. The gain is one list per checkpoint: the remediation check,
 the listing and the run see the same gates by construction, and the log can count each reuse.
-*As built* records the measured cost of a resolve and of a reuse.
+*As built* records the measured cost of a resolve and of a reuse. With that cost in hand, Ceryce
+ruled to keep the stored list ([question 7](#decisions)).
 
 **What it does not change.** The 2026-10-19 ruling stands: the pre-push gates run fresh, every
 time (F21). A list says which gates run, never how they did.
@@ -856,6 +858,10 @@ The first build checked the key more slowly than it discovered, at 5.4 ms agains
 stat-ed each file on its own and resolved the repo path, so it now lists the root once and
 skips the resolve. The fingerprint first cost 240 ms with its git calls run one after another.
 
+**Kept as built.** A stored reuse saves under a millisecond against a fresh discovery, so PR #111
+asked whether to keep `gate-list.json`. Ceryce ruled to keep it
+([question 7](#questions-for-ceryce)), and nothing in the build changed.
+
 **Departures, each small.** A file discovery reads is keyed by its content, not by its size and
 modification time as the design said. A stat check can miss two writes of the same size in one
 timestamp tick, and a test suite makes exactly those writes. Reading five small files costs about
@@ -1037,8 +1043,8 @@ a `baseline-gates` run is a `start mode=` line, split by mode.
 
 ## Questions for Ceryce
 
-All six are ruled. Ceryce answered each on 2026-12-30 on a Telegram picker, choosing the
-recommended option for questions 1 to 4, option B for question 5, and all three options of
+All seven are ruled. Ceryce answered each on 2026-12-30 on a Telegram picker, choosing the
+recommended option for questions 1 to 4 and 7, option B for question 5, and all three options of
 question 6. Each question keeps its options as asked, with the ruling below them.
 
 1. **Reopen the 2026-10-19 "don't cache gate results" decision for Stage 0's survey only?**
@@ -1122,6 +1128,18 @@ question 6. Each question keeps its options as asked, with the ruling below them
    every gate's timing".** Recorded under [Decisions](#decisions) and in an
    [amendment to `base-freshness-cadence.md`](base-freshness-cadence.md#amendment-2026-12-30-a-lookup-at-a-checkpoint-reuses-its-fetch).
    · Decided by: Ceryce
+7. **Phase 5's stored gate list saves only about 1 ms a run. Keep it or drop it?** Asked in PR
+   #111 once the build was measured (*As built*: a reuse from `gate-list.json` takes 1.87 ms, a
+   fresh discovery 2.59 ms).
+   - **Keep the stored gate list (Recommended).** Keep `gate-list.json` as built. Cost: a stored
+     file and its key for a saving under a millisecond per resolution. Its value is that the
+     listing, the remediation check and the run see one list across invocations, and that the log
+     can count each reuse.
+   - **Drop it.** Keep the one resolver and the in-memory reuse, and remove `gate-list.json`.
+     Cost: each invocation discovers again, so a reuse is counted only within one process.
+
+   **RULED (2026-12-30 about 19:59 CT, Telegram picker `564783af`): "Keep the stored gate list",
+   the recommended option.** Recorded under [Decisions](#decisions). · Decided by: Ceryce
 
 ## Decisions
 
@@ -1192,9 +1210,16 @@ that option. A ruling that reopens or amends a standing record is also written i
    Not adopted, from the same measurement: running only the affected modules' tests, which needs a
    spec of its own, and carrying gate results from the baseline to pre-push, since the 2026-10-19
    ruling stands and pre-push gates run fresh ([Out of scope](#out-of-scope)).
+7. **Keep the stored gate list** (about 19:59 CT, picker `564783af`, the recommended option).
+   `gate-list.json` stays as built in PR #111 (§5.2), alongside the one resolver and the in-memory
+   reuse. Because the saving was never the point: the listing, the remediation check and the run
+   see one list across invocations by construction, and the log can count each reuse. The cost: a
+   stored file and its key for a saving under a millisecond per resolution (1.87 ms against
+   2.59 ms, *As built*).
 
 Questions 1, 4 and 6 change standing records, so each is also written into that record, as an
-addendum or an amendment. Questions 2, 3 and 5 are design choices inside this spec, recorded here.
+addendum or an amendment. Questions 2, 3, 5 and 7 are design choices inside this spec, recorded
+here.
 
 ## Docs updated in this change
 
