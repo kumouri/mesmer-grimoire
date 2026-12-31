@@ -414,7 +414,8 @@ class TwoWorktrees(Box):
         self.assertEqual(code, 0, out)
         self.assertIn("CACHED, not re-run", out)
         self.assertEqual(self.runs("lint"), 1)
-        self.assertEqual(self.cache_dir(second), self.cache_dir())
+        # One folder, compared as a file: Windows may name the temp dir by its 8.3 short form.
+        self.assertTrue(os.path.samefile(self.cache_dir(second), self.cache_dir()))
         record = self.record(second)
         self.assertEqual(record["branch"], "feature/other")
         self.assertTrue(record["cached"])
