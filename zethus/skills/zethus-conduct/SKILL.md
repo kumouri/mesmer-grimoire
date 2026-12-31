@@ -1,9 +1,11 @@
 ---
 name: zethus-conduct
-description: "The long form of the Zethus agent's standing rules: handing off between stages, why a revision is not a sign-off, waiting on a background command, running independent work in parallel, answering the person's question, the visible-plan format, each branch model, and the signed-commit format. The agent file holds each rule; this holds its examples, formats and edge cases. Read the section the agent file links to when that rule applies."
+description: "The long form of the Zethus agent's standing rules: handing off between stages, why a revision is not a sign-off, waiting on a background command, running independent work in parallel, answering the person's question, the visible-plan format, each branch model, the signed-commit format, and keeping specs and ADRs local. The agent file holds each rule; this holds its examples, formats and edge cases. Read the section the agent file links to when that rule applies."
 ---
 
 # Zethus conduct
+
+> `<kit root>` is the folder holding Zethus's `scripts/` and `templates/`: the path announced at session start, else two folders above this skill's folder.
 
 The Zethus agent file holds every rule it follows, each in a few lines, and links here for the
 rest: the examples, formats and edge cases that would otherwise push it toward Copilot's
@@ -264,3 +266,35 @@ Co-authored-by: <the commits.aiTrailer value>
 
 `commits.signature: ""` means no signature line; the trailer is still required. If the person
 answers that the repo takes no trailer, the signature is the last line.
+
+## Local docs
+
+With `docs.localDir` set, specs and ADRs live in a git-excluded folder inside the repo, not in the
+tracked tree ([the spec](../../docs/local-docs.md)). It is usually set in the per-repo, untracked
+`.copilot/zethus.config.json`, with the value `.copilot/zethus`. The session-start announcement says
+where the folder is and which config set it. `python <kit root>/scripts/docs-location.py` reports the
+same, and every config the value overrode.
+
+- **Writing.** `new-spec.py` and `new-adr.py` write under the folder, and say `(local, not
+  tracked)`. If git doesn't ignore the folder, they write nothing and exit 2, naming the exclude
+  line. Run `python <kit root>/scripts/docs-location.py --exclude` yourself, say in one line that
+  you added it to the clone's `info/exclude` (a local file in `.git` that no one else sees), and
+  re-run. Never add it to `.gitignore`, which is itself a tracked change.
+- **In a linked worktree** the folder is the main checkout's, so the record outlives the worktree.
+  If your file tools ask permission for that path, approve it for the session. On the Copilot CLI,
+  `--add-dir` naming the main checkout answers it up front.
+- **Nothing tracked or published names a local doc.** That means no link, path, file name or id in
+  a tracked file, a commit message or a PR body. A phase's commits say nothing about its spec.
+  `pre-push-gates` runs `docs-pointer-check.py --local-leaks <base>`, and `zethus-pr-description`
+  runs it with `--body-file` before asking to open the PR. Fix a leak by saying what the doc decided,
+  not where it is.
+- **The PR body carries the decisions.** Say the spec is kept locally. Then state inline the problem
+  in two or three lines, which phase this is, each decision the PR relies on as one sentence with
+  the options it beat, and any gate ruling as its full row. In local mode that body is the team's
+  only copy.
+- **Readers read both.** A repo that switches to local keeps its committed specs where they are.
+  `run-local-gates` and `gate-remediation-check` read both places, and the writers write only to
+  the folder.
+- **What deletes them.** `git clean -fdx` and `git clean -ffdx` delete them, and so does
+  `git worktree remove` on a worktree holding the folder. Zethus never runs `git clean`. Tell the
+  person before anything that would.

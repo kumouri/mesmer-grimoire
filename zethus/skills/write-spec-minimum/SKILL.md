@@ -21,7 +21,10 @@ true:
 
 ## Procedure
 
-1. **Create the file:** `python <kit root>/scripts/new-spec.py minimum "<title>"`. *Owner* and
+1. **Create the file:** `python <kit root>/scripts/new-spec.py minimum "<title>"`. It writes
+   `docs/specs/<slug>.md` (or `spec.dir`) under the docs folder: the repo root, or with
+   `docs.localDir` set that git-excluded folder, where the file is not tracked
+   ([local docs](../zethus-conduct/SKILL.md#local-docs)). *Owner* and
    *Requested by* are the person you work for (`<kit root>/scripts/identity.py`) unless you pass
    `--owner` or `--requester` for someone else; *Written by* is you, never the owner. If it exits 2
    because nobody could be resolved, ask the person once, offer to save the name

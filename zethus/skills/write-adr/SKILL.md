@@ -15,8 +15,11 @@ tracked, in the same change that acts on it.
 
 1. **Create the record:**
    `python <kit root>/scripts/new-adr.py "<decision as a short title>"`.
-   This writes `docs/adr/<YYYY-MM-DD>-<slug>.md` (or `adr.dir` from config) and adds a row to that
-   directory's `README.md` index. The id is keyed to the date, not numbered, so two branches
+   This writes `docs/adr/<YYYY-MM-DD>-<slug>.md` (or `adr.dir` from config) under the docs folder
+   and adds a row to that directory's `README.md` index. The docs folder is the repo root. With
+   `docs.localDir` set, it is that git-excluded folder, the record and index are not tracked, and
+   the decision reaches the team through the PR body, stated inline
+   ([local docs](../zethus-conduct/SKILL.md#local-docs)). The id is keyed to the date, not numbered, so two branches
    adding ADRs at the same time never collide.
    **Deciders** defaults to the person you work for, resolved by `<kit root>/scripts/identity.py`
    (config `identity.name`, then `git config user.name`, then the forge account) and printed with

@@ -1,6 +1,6 @@
 ---
 name: zethus-pr-description
-description: Write a pull request description with evidence — what and why, linked spec and ADRs, the local gate table, tests and what they prove, what was NOT checked, deliberate deferrals, and decisions needed from the reviewer — diffed against the repo's real integration branch. Use when opening or updating a PR, or when asked to summarize a branch for review.
+description: Write a pull request description with evidence — what and why, linked spec and ADRs (or, with local docs, their decisions inline), the local gate table, tests and what they prove, what was NOT checked, deliberate deferrals, and decisions needed from the reviewer — diffed against the repo's real integration branch. Use when opening or updating a PR, or when asked to summarize a branch for review.
 ---
 
 # PR description
@@ -89,6 +89,12 @@ Start from `<kit root>/templates/pr.md`:
 - **What / Why:** one sentence, then two or three lines. Link the spec, and say which phase this
   PR is. *Requested by* names the person who asked, as they write their name: by default the
   person you work for (`<kit root>/scripts/identity.py`). Never a placeholder, never you.
+- **With `docs.localDir` set** ([local docs](../zethus-conduct/SKILL.md#local-docs)), don't link
+  or name the spec or any ADR: no path, file name or id. Write *Spec: kept locally*, then carry
+  what a reviewer needs from it, inline. That means the problem in two or three lines, which phase
+  this PR is, each decision the PR relies on as one sentence with the options it beat, and any gate
+  ruling as its full row. A decision binds the team only once they can read it, and in local mode
+  the body is where they read it.
 - **Changes:** grouped by concern. Don't restate the diff line by line.
 - **Evidence:** the `run-local-gates` table, pasted unedited; the tests added and what each
   proves; the mutation check; any measurement, with its source and timestamp.
@@ -110,6 +116,10 @@ Start from `<kit root>/templates/pr.md`:
 Delete any other heading that is empty.
 
 ## Step 3: open it — don't merge it
+
+With `docs.localDir` set, write the body to a file first and run
+`python <kit root>/scripts/docs-pointer-check.py --local-leaks origin/<base> --body-file <file>`. A
+leak fails it: replace the name with what the doc decided, and re-run until it passes.
 
 Ask for the exact push, wait, then push. Separately ask for PR creation, giving its title, base,
 head and that it will not merge. Wait, then open the PR against this branch's base (step 1), or, for a stacked phase, against

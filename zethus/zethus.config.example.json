@@ -49,8 +49,10 @@
     ]
   },
 
+  "_docsReadme": "pointerIgnore lists Markdown docs-pointer-check skips. localDir keeps specs and ADRs out of git: a folder inside the repo, e.g. \".copilot/zethus\", that the clone's .git/info/exclude ignores (docs-location.py --exclude adds the line). spec.dir and adr.dir are then read relative to it, and nothing tracked or published may name a doc in it. It is read most personal first, like identity, so set it in the untracked .copilot/zethus.config.json, not in a committed file. Empty or absent: specs and ADRs are committed. See docs/local-docs.md.",
   "docs": {
-    "pointerIgnore": ["CHANGELOG.md"]
+    "pointerIgnore": ["CHANGELOG.md"],
+    "localDir": ""
   },
 
   "commits": {

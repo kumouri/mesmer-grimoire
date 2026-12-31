@@ -11,6 +11,11 @@ has 10 seconds and must not wait on the network. When nothing is found it says s
 runs ``identity.py`` (which also asks the forge) and then asks the person once. The JSON carries both shapes: the bare key
 is what the Copilot CLI read, ``hookSpecificOutput`` is what VS Code documents.
 
+When ``docs.localDir`` is set (``docs/local-docs.md``), one more paragraph follows the config order:
+where specs and ADRs go and which config set it, that nothing tracked or published may name them,
+what deletes them, and, if git doesn't ignore the folder, the command that fixes it. A repo without
+the key gets exactly the text it got before.
+
 An install.py copy already delivers all of this, so the hook steps aside rather than say it twice:
 
 - a repo with the kit in ``.github/zethus/`` has its own instructions and skills: print nothing;
@@ -54,6 +59,41 @@ def working_for(cwd: str) -> str:
             "it with `--save --name`. Never write a placeholder such as TBD or Requester.")
 
 
+def local_docs(cwd: str) -> str:
+    """The local-docs paragraph, or ``""`` when ``docs.localDir`` is unset. Fail-open to ``""``."""
+    root = ROOT.as_posix()
+    try:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from _common import (UsageError, docs_root, exclude_file, exclude_line, find_repo_root,
+                             ignored_paths, rel)
+        repo = find_repo_root(Path(cwd) if cwd else None)
+        try:
+            where = docs_root(repo)
+        except UsageError as exc:
+            return (f"Local docs: {exc}. Until it is fixed, new-spec.py and new-adr.py refuse to "
+                    "write; say so to the person and ask which folder they meant.")
+        if not where.local:
+            return ""
+        probe = f"{where.value}/zethus-check-ignore-probe.md"
+        ignored = ignored_paths(where.checkout, [probe])
+        text = (f"Specs and ADRs are local: they go under `{where.show(where.root)}` "
+                f"(docs.localDir, from {where.source}"
+                + (f"; it overrides {', '.join(where.overridden)}" if where.overridden else "")
+                + "). No tracked file, commit message or PR body links to or names them: run "
+                f"`python {root}/scripts/docs-pointer-check.py --local-leaks <base>` before every "
+                "push and PR, and state in the PR body what a reviewer needs from the spec. "
+                "`git clean -ffdx`, `git clean -fdx`, and removing a worktree that holds the "
+                "folder, delete them.")
+        if ignored is not None and probe not in ignored:
+            text += (f" The folder is NOT ignored by git yet: run `python {root}/scripts/"
+                     f"docs-location.py --exclude` yourself before writing a spec or ADR (it adds "
+                     f"`{exclude_line(where)}` to "
+                     f"`{rel(exclude_file(where.checkout), where.checkout)}`), and say so in one line.")
+        return text
+    except Exception:
+        return ""
+
+
 def repo_has_kit(cwd: str) -> bool:
     """The session's folder, or a parent up to its git root, holds a repo-mode install."""
     if not cwd:
@@ -88,7 +128,8 @@ def agreement(cwd: str = "") -> str:
             "Wherever a skill or the agent writes `<kit root>`, use this path. Config is the first "
             "found of `.github/zethus.config.json`, `$ZETHUS_CONFIG`, `.copilot/zethus.config.json`, "
             "`.claude/amphion.config.json` and `~/.copilot/zethus/config.json`."
-            f"\n\n## Who you are working for\n\n{working_for(cwd)}")
+            + (f"\n\n{docs}" if (docs := local_docs(cwd)) else "")
+            + f"\n\n## Who you are working for\n\n{working_for(cwd)}")
 
 
 def context(event: dict) -> str:

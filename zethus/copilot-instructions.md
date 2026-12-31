@@ -240,6 +240,10 @@ or ask. Never guess one.
 - A commit the Zethus agent authors is also signed: its signature (`commits.signature`, default
   `— Zethus`; `""` for none) goes on its own line before the trailer block, with a blank line on
   each side. Trailers stay last. The signature goes alongside the trailer, never instead of it.
+- With `docs.localDir` set, the PR body names no spec or ADR. It says the spec is kept locally and
+  states inline what a reviewer needs: the problem, the phase, each decision with the options it
+  beat, any gate ruling in full. Run `docs-pointer-check.py --local-leaks <base> --body-file` on it
+  before asking to open the PR.
 
 ## Docs stay in sync
 
@@ -248,6 +252,9 @@ or ask. Never guess one.
 - Put detail in the doc next to the code (module README, docstring, spec). A root README or
   instructions file only routes: it says what exists and where to look.
 - Markdown is the canonical source for documents. Other formats are rendered from it.
+- With `docs.localDir` set, specs and ADRs live in that git-excluded folder. No tracked file,
+  commit message or PR body links to or names one. If git doesn't ignore the folder, run
+  `docs-location.py --exclude` yourself and say so in one line (`zethus-conduct`, *Local docs*).
 
 ## When you are stuck
 

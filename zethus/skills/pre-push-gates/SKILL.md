@@ -71,6 +71,11 @@ red. The run that clears the push starts after the last edit, on the exact tree 
    whitespace: move that change to Phase 0 (or name a file the fix truly needs with `--also`, and
    list it under *As built*), then re-run step 2. Paste its table into the PR's *Phase -1* section
    ([why](../../docs/phase-minus-one.md)).
+6. **With `docs.localDir` set** ([local docs](../zethus-conduct/SKILL.md#local-docs)), run the docs
+   checks with the leak scan: `python <kit root>/scripts/docs-pointer-check.py --local-leaks
+   origin/<base>`. It fails when a line the branch adds, a commit message, or a link names a local
+   spec or ADR. Fix each by saying what the doc decided instead of where it is (reword the commit
+   if a message names one, before it is pushed), then re-run step 2.
 
 A green verdict is progress, not a report to hand over and wait on. Next, in the same turn once the verdict lets you push: commit, push, and open the PR with
 [zethus-pr-description](../zethus-pr-description/SKILL.md). In `pr-later` style: commit and push

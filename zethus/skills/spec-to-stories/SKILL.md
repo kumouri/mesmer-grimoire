@@ -40,7 +40,8 @@ it doesn't fit, or a compound piece of work hiding behind one title.
 4. **Write each story** from [`../../templates/story.md`](../../templates/story.md): title, user
    story statement (or none, per the note above), context, acceptance criteria, out of scope,
    dependencies, and traceability back to the spec's file and section (a heading, a fact id, or a
-   phase row).
+   phase row). A spec kept locally (`docs.localDir`, [local docs](../zethus-conduct/SKILL.md#local-docs))
+   is cited by its title and section, never its path: a story goes to Jira, where nobody can open it.
 5. **Run the INVEST self-check** for each story, filling every row Pass or Flag. A `Flag` gets a
    one-line note under the table naming the criterion and why. Before accepting a flagged story,
    try to split it instead — a flag should be rare, not routine. Ship it flagged only when a split

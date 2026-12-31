@@ -37,7 +37,10 @@ Rules it keeps, because each one is a way a local run lies:
   phase being pushed, even when the plan put its remediation in a later phase; the RED verdict
   says so. The one exception is a ``push-red`` ruling the person approved in a signed-off spec's
   ``## Gate remediation`` section (see ``_gate_rulings.py``): that gate may stay red, the table
-  marks it, and the exit code is 4 so it can't pass for a full green.
+  marks it, and the exit code is 4 so it can't pass for a full green. With ``docs.localDir`` set
+  (``docs/local-docs.md``), specs under that folder are read too, as well as the tracked
+  ``spec.dir``. A waiver found in a local spec is honoured and marked local, since no reviewer can
+  open that spec, so the PR body states the ruling in full.
 
 Exit codes: 0 every gate ran and passed (or the ``--only`` selection did) · 1 a gate failed ·
 2 usage error or no gates found · 3 nothing failed but some gates did not run · 4 every failure
@@ -58,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import UsageError, cfg, find_repo_root, git, load_config, rel  # noqa: E402
+from _common import UsageError, cfg, docs_root, find_repo_root, git, load_config, rel  # noqa: E402
 from _gate_rulings import active_rulings  # noqa: E402
 
 TAIL_LINES = 40
@@ -437,11 +440,17 @@ def main(argv: list[str] | None = None) -> int:
         for g in gates:
             run_gate(g, repo, args.timeout)
         _record_capture_candidates(repo, gates)
-        waivers = {k: r for k, r in active_rulings(repo, cfg(config, "spec.dir", "docs/specs")).items()
-                   if r.waives}
+        where = docs_root(repo, args.config)
+        spec_dir = cfg(config, "spec.dir", "docs/specs")
+        rulings = active_rulings(repo, spec_dir, where.spec_dir(config) if where.local else None,
+                                 where.show)
+        waivers = {k: r for k, r in rulings.items() if r.waives}
         for g in gates:
             if g.status == "FAIL" and g.name.lower() in waivers:
-                g.note = (g.note + "; " if g.note else "") + f"red allowed by the plan ({waivers[g.name.lower()].spec})"
+                w = waivers[g.name.lower()]
+                why = (f"{w.spec}, a local spec: state this ruling in full in the PR body"
+                       if w.local else w.spec)
+                g.note = (g.note + "; " if g.note else "") + f"red allowed by the plan ({why})"
         text, code = verdict(gates, selected=bool(args.only), waivers=waivers)
         print(render(gates, tree_state(repo), source, args.verbose))
         print()

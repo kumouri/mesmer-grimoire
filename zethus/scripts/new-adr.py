@@ -32,8 +32,18 @@ as ``TBD``, it writes nothing and exits 2: the agent asks the person and re-runs
 Config (optional; the first Zethus config found, see ``_common.py``): ``adr.dir`` (default ``docs/adr``),
 ``adr.template`` (default this kit's ``templates/adr.md``).
 
+**Local docs.** With ``docs.localDir`` set (read most personal first, by ``_common.docs_root``),
+``adr.dir`` and ``--dir`` are relative to that git-excluded folder, and the index goes with the
+records; in a linked worktree the folder is the main checkout's (``docs/local-docs.md``). Before
+writing, git is asked whether it ignores the record and the index: if not, nothing is written and
+it exits 2, naming the exclude file and the line to add (``docs-location.py --exclude`` adds it).
+The record is then not "somewhere tracked": in local mode the team's copy of the decision is the
+PR body, which states it inline. The capture candidate's pointer is marked local,
+``local:docs/adr/<id>.md`` (relative to the folder), so a lesson promoted to a shared store never
+names a file other clones don't have. Unset, nothing changes.
+
 Exit codes: 0 created · 2 usage error (bad date, empty title, file already exists, nobody to name
-as the decider).
+as the decider, a local docs folder git doesn't ignore or that is outside the repo).
 """
 from __future__ import annotations
 
@@ -43,8 +53,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    UsageError, cfg, check_date, fill, find_repo_root, load_config, read_template, rel, slugify,
-    today, write_new,
+    UsageError, DocsRoot, cfg, check_date, docs_root, fill, find_repo_root, load_config,
+    read_template, rel, require_ignored, slugify, today, where_line, write_new,
 )
 from _identity import AGENT, RunLog, log_path, require  # noqa: E402
 
@@ -58,7 +68,14 @@ INDEX_HEADER = (
 )
 
 
-def _record_capture_candidate(repo: Path, adr_id: str, path: Path, **decision: str | None) -> None:
+def capture_pointer(where: DocsRoot, repo: Path, path: Path) -> str:
+    """The record's pointer for Mnemosyne: repo-relative, or ``local:<path in the folder>``."""
+    if not where.local:
+        return rel(path, repo)
+    return "local:" + Path(path).resolve().relative_to(where.root.resolve()).as_posix()
+
+
+def _record_capture_candidate(repo: Path, adr_id: str, pointer: str, **decision: str | None) -> None:
     """Best-effort: record an S1 (ADR) lessons-capture candidate, if the ``mnemosyne`` package is
     installed. Zethus stays stdlib-only and fail-open — this does nothing when the package is
     absent (docs/lessons-capture-spec.md §4.7, channel 1). Pointers only, never the ADR text."""
@@ -67,7 +84,7 @@ def _record_capture_candidate(repo: Path, adr_id: str, path: Path, **decision: s
     except Exception:
         return
     try:
-        cap.record_adr(repo, adr_id, rel(path, repo), **decision)
+        cap.record_adr(repo, adr_id, pointer, **decision)
     except Exception:
         pass
 
@@ -94,7 +111,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("title", help="the decision, as a short title")
     p.add_argument("--status", default="Proposed", choices=STATUSES)
     p.add_argument("--date", help="YYYY-MM-DD (default: today)")
-    p.add_argument("--dir", help="ADR directory (default: adr.dir or docs/adr)")
+    p.add_argument("--dir", help="ADR directory (default: adr.dir or docs/adr; relative to "
+                                 "docs.localDir when that is set)")
     p.add_argument("--template", help="template path (default: adr.template or the kit's adr.md)")
     p.add_argument("--deciders", help="who decided, as they write their names (default: the "
                                       "person Zethus works for, from identity.py)")
@@ -115,12 +133,16 @@ def main(argv: list[str] | None = None) -> int:
         title = args.title.strip()
         date = check_date(args.date) if args.date else today()
         adr_id = f"{date}-{slugify(title)}"
-        adr_dir = repo / (args.dir or cfg(config, "adr.dir", "docs/adr"))
+        where = docs_root(repo, args.config, log)
+        adr_dir = where.adr_dir(config, args.dir)
         template = read_template("adr.md", args.template or cfg(config, "adr.template"), repo)
         path = adr_dir / f"{adr_id}.md"
         if path.exists():
             raise UsageError(f"refusing to overwrite existing file: {path.name}")
-        log(f"new-adr: {adr_id}")
+        require_ignored(where, path)
+        if not args.no_index:
+            require_ignored(where, adr_dir / "README.md")
+        log(f"new-adr: {adr_id}{' (local, not tracked)' if where.local else ''}")
         deciders, source = require(args.deciders, "who decided", repo, config=args.config, log=log)
         write_new(path, fill(template, {
             "id": adr_id, "title": title, "date": date, "status": args.status,
@@ -128,16 +150,16 @@ def main(argv: list[str] | None = None) -> int:
             "questionClass": (args.question_class or "").strip() or "—",
             "chosenOption": (args.option or "").strip() or "—",
         }))
-        log(f"new-adr: wrote {rel(path, repo)}")
+        log(f"new-adr: wrote {where_line(where, path)}")
         if not args.no_index:
             append_index(adr_dir / "README.md", adr_id, title, args.status, date)
-        _record_capture_candidate(repo, adr_id, path, spec=args.spec, question_class=args.question_class,
+        _record_capture_candidate(repo, adr_id, capture_pointer(where, repo, path), spec=args.spec, question_class=args.question_class,
                                   option=args.option, config_key=args.config_key,
                                   config_value=args.config_value)
-        print(f"created {rel(path, repo)}")
+        print(f"created {where_line(where, path)}")
         print(f"deciders: {deciders} ({source})")
         if not args.no_index:
-            print(f"indexed in {rel(adr_dir / 'README.md', repo)}")
+            print(f"indexed in {where_line(where, adr_dir / 'README.md')}")
         return 0
     except UsageError as exc:
         log(f"new-adr: usage error: {exc}")

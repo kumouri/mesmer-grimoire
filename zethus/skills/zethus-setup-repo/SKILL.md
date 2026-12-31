@@ -72,7 +72,8 @@ reason.
 | `branchModel.updates` | `{}`, or `{"spike/*": "rebase"}`-style entries | only for a prefix of throwaway branches nobody builds on; ask |
 | `branchModel.maxBehind` | `0` | any commit behind is caught at the checkpoint; raising it is a recorded decision |
 | `gates.steps` | CI's commands, gate for gate; else discovery's list | the workflow runs lint, test and build as these three commands |
-| `spec.dir`, `adr.dir` | The folder already used, else `docs/specs`, `docs/adr` | `docs/adr` holds 12 records |
+| `spec.dir`, `adr.dir` | The folder already used, else `docs/specs`, `docs/adr`, under the docs folder (the repo root, or `docs.localDir`) | `docs/adr` holds 12 records |
+| `docs.localDir` | **omit** (specs and ADRs committed), unless the person said the team doesn't want them committed; then `".copilot/zethus"` | the folder holds the per-repo config already, so one exclude line covers both ([local docs](../zethus-conduct/SKILL.md#local-docs)) |
 | `docSync.map` | Pairs the repo's own docs name, else `[]` | the root README describes `package.json` and the workflows |
 | `docs.pointerIgnore` | Tracked generated Markdown, else `[]` | `CHANGELOG.md` is generated |
 | `commits.aiTrailer` | The trailer already in history, else ask | recent commits carry one; it is the team's text, never invented |
@@ -121,6 +122,15 @@ person may change the repo: the team's shared answers, committed), `.copilot/zet
 (untracked: add `.copilot/` to the clone's private exclude, `git rev-parse --git-path
 info/exclude`, never to the tracked `.gitignore`), or a path for `$ZETHUS_CONFIG`.
 
+**Commit specs and ADRs to this repo?** is always asked, as one question. Options: *Commit them*
+(**Recommended**, first, unless the person already said the team doesn't want Zethus's specs and
+ADRs committed), and *Keep them local* (in `.copilot/zethus`, git-excluded, with each PR body
+carrying their decisions inline instead). A local answer is a fact about this clone. Write
+`"docs": {"localDir": ".copilot/zethus"}` to the untracked `.copilot/zethus.config.json`, never
+the committed file, whichever file the rest of the answers went to. Then run
+`python <kit root>/scripts/docs-location.py --exclude` yourself and say in one line that it added
+the exclude line.
+
 A dismissed picker, or no answer, means **no change**: write nothing for that question and say so.
 
 ### 5. Write the file, then validate it
@@ -146,6 +156,7 @@ Then check the file with the kit's own scripts and fix what they report, in the 
 | It parses, and the gates are well formed | `python <kit root>/scripts/run-local-gates.py --list --config <file>` | valid JSON; the gate list is the one the plan promised |
 | The branch model is valid | `python <kit root>/scripts/base-freshness.py --base-for <a branch of the repo> --config <file>` | `branchModel.*` is accepted, a map entry resolves, and the base it names exists |
 | Jenkins, if written | `python <kit root>/scripts/jenkins-url.py --config <file>` | the URL resolves, from config or the environment |
+| Local docs, if chosen | `python <kit root>/scripts/docs-location.py` | the folder is the one chosen, it is set by `.copilot/zethus.config.json`, and git ignores it |
 | No misspelt key | read the file against the example config | every key written is one the example has |
 
 A check that fails is a defect in the file, not a note for the person: correct it and run it again.
@@ -162,6 +173,8 @@ Then say what's next: for a tracked file, taking it through the normal procedure
 These can't be read from a repo, so they are asked whenever they apply, never guessed:
 
 - **Where the file goes**, because who may change the repo isn't in it.
+- **Whether specs and ADRs are committed**, because whether the team wants them in the repo isn't
+  in it either.
 - **The AI co-author trailer's text**, when history doesn't show one.
 - **The parent of a long-lived branch**, because a branch name doesn't say what it was cut from.
 - **Which prefixes are throwaway** (the ones that may rebase).

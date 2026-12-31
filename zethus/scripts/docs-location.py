@@ -3,8 +3,10 @@
 
     python <kit root>/scripts/docs-location.py
     python <kit root>/scripts/docs-location.py --json
+    python <kit root>/scripts/docs-location.py --exclude
 
-**Report only:** it writes nothing in the repo. Part of [keep specs and ADRs local](../docs/local-docs.md).
+**A report,** which writes nothing in the repo, and **``--exclude``**, which adds one line to the
+clone's private exclude file and nothing else. Part of [keep specs and ADRs local](../docs/local-docs.md).
 The value comes from ``_common.docs_root``, the resolver every reader of specs and ADRs shares
 (``docs-pointer-check`` reads it to walk the folder and to check for leaks). It says:
 
@@ -28,13 +30,23 @@ The value comes from ``_common.docs_root``, the resolver every reader of specs a
 - **Every tracked line that names a spec or ADR path today** (``git grep`` for ``<spec.dir>/``
   and ``<adr.dir>/``): the pointers that would name a local doc once the docs move.
 
+**``--exclude``** keeps the local docs folder out of git. ``new-spec.py`` and ``new-adr.py`` refuse to
+write a local doc git would see, and this is the fix they name. When git doesn't ignore the folder
+yet, it appends ``/<docs.localDir>/`` to ``git rev-parse --git-path info/exclude`` (in the folder's
+checkout, the main one from a linked worktree; one file covers every worktree of the clone), then
+asks git again to confirm it took. When the folder is already ignored it adds nothing. It never
+touches ``.gitignore``, which is itself a tracked change. That file is in ``.git`` and no one else
+sees it, so the agent runs this itself and says so in one line rather than asking (question 4).
+With ``docs.localDir`` unset it is a usage error: there is no folder to exclude.
+
 The run log is ``~/.copilot/zethus/logs/docs-location.log`` unless ``--log`` or
 ``$ZETHUS_DOCS_LOCATION_LOG`` names another; ``off`` turns it off. It records the checkout, each
 config that sets the key (never anything else in it), the winner and the ignore answer, one
 flushed line each.
 
-Exit codes: 0 report printed · 2 usage error (no repo at ``--repo``, an unreadable ``--config``,
-a ``docs.localDir`` outside the repo).
+Exit codes: 0 report printed, or the folder is excluded · 2 usage error (no repo at ``--repo``, an
+unreadable ``--config``, a ``docs.localDir`` that is unset or outside the repo, an exclude line
+that didn't take).
 """
 from __future__ import annotations
 
@@ -47,8 +59,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    LOCAL_DOCS_KEY, DocsRoot, RunLog, UsageError, cfg, docs_root, find_repo_root, git,
-    load_config, main_checkout, rel, run_log_path,
+    LOCAL_DOCS_KEY, DocsRoot, RunLog, UsageError, cfg, docs_root, exclude_file, exclude_line,
+    find_repo_root, git, load_config, main_checkout, rel, run_log_path,
 )
 
 LOG_ENV = "ZETHUS_DOCS_LOCATION_LOG"
@@ -158,6 +170,37 @@ def build(repo: Path, explicit: str | None, log: RunLog) -> Report:
     return report
 
 
+def exclude(repo: Path, explicit: str | None, log: RunLog) -> list[str]:
+    """Make git ignore the local docs folder; return what to print. Idempotent."""
+    where = docs_root(repo, explicit, log)
+    if not where.local:
+        raise UsageError(f"{KEY} is not set, so there is no local docs folder to exclude")
+    out: list[str] = []
+    ignored, by = ignore_state(where.checkout, where.value)
+    target = exclude_file(where.checkout)
+    shown = rel(target, where.checkout)
+    if ignored:
+        out.append(f"{where.show(where.root)} is already ignored by git "
+                   f"({exclude_source(where.checkout, by)}); nothing added")
+        log(f"docs-location: --exclude: already ignored ({by}); nothing added")
+    else:
+        line = exclude_line(where)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existing = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else ""
+        with open(target, "a", encoding="utf-8", newline="\n") as fh:
+            if existing and not existing.endswith("\n"):
+                fh.write("\n")
+            fh.write(line + "\n")
+        log(f"docs-location: --exclude: appended {line!r} to {shown}")
+        ignored, by = ignore_state(where.checkout, where.value)
+        if not ignored:
+            raise UsageError(f"added {line} to {shown}, but git still doesn't ignore "
+                             f"{where.value!r} (a negating pattern?); nothing else changed")
+        out.append(f"added {line} to {shown}, the clone's private exclude file (a local file in "
+                   ".git that no one else sees); git now ignores the local docs folder")
+    return out
+
+
 def render(r: Report) -> str:
     out = ["docs location (report only)"]
     if r.linked_worktree:
@@ -195,6 +238,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file (read first, like identity)")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--exclude", action="store_true",
+                   help="add the local docs folder to the clone's info/exclude, if git doesn't "
+                        "ignore it yet")
     p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
                                  "~/.copilot/zethus/logs/docs-location.log)")
     args = p.parse_args(argv)
@@ -203,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         if not repo.is_dir():
             raise UsageError(f"no such directory: {args.repo}")
+        if args.exclude:
+            log(f"docs-location: start (--exclude), repo {repo.name}")
+            print("\n".join(exclude(repo, args.config, log)))
+            return 0
         log(f"docs-location: start (report only), repo {repo.name}")
         report = build(repo, args.config, log)
         print(json.dumps(asdict(report), indent=2) if args.json else render(report))

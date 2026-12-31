@@ -1,7 +1,8 @@
 # Title as user value, not as a task
 
 **Epic:** which epic this belongs to, or "—" if the spec has no phases · **Traceability:** the
-spec file and section this came from, e.g. `docs/specs/some-spec.md#phases` · **Sizing notes:**
+spec file and section this came from, e.g. `docs/specs/some-spec.md#phases` (a spec kept locally,
+under `docs.localDir`: its title and section, never its path) · **Sizing notes:**
 a rough size signal if one is warranted (e.g. "touches one module, no migration") — never an
 invented story point
 

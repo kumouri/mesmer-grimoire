@@ -21,7 +21,8 @@ procedure keeps each phase small and keeps its deviations visible.
 ## Preconditions — check, don't assume
 
 - The spec's status is `SIGNED-OFF` or `PARTIAL(…)`. If it is still `DRAFT`, stop: there is nothing
-  to implement yet.
+  to implement yet. With `docs.localDir` set, the spec is under that local folder
+  (`docs-location.py` says where), or still in the tracked `spec.dir` if it predates the switch.
 - You know which phase you're building, and every earlier phase is **committed, green on the
   local gates, and pushed to its PR**. Its PR does not have to be merged: merging is a person's
   call, made whenever the team's process allows ([why](../../docs/phase-advance-on-push.md)).
@@ -84,7 +85,9 @@ procedure keeps each phase small and keeps its deviations visible.
    next phase starts once this one is committed with every local gate green. Then push the branch
    as a backup, after the pre-push gates, unless the person said not to; **open no PR**, not even a
    draft, until the person says to.
-6. **Update the spec** in the same branch. Mark the phase `in review (PR #n)`, and any earlier
+6. **Update the spec** in the same branch. With `docs.localDir` set, update it where it is, in the
+   local folder, and say so in one line. The phase's commits then carry no spec, and their messages
+   say nothing about it ([local docs](../zethus-conduct/SKILL.md#local-docs)). Mark the phase `in review (PR #n)`, and any earlier
    phase whose PR has merged since `merged (PR #n)`; add an **As built** list with every deviation
    and its reason. The status names both halves, leaving out an empty one:
    `PARTIAL(merged: phases 0–1; in review: phase 2)`. A pushed phase is in review, not built:

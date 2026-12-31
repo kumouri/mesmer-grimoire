@@ -16,8 +16,11 @@ of these, so a minimum spec can be promoted later by adding sections.
 
 1. **Create the file:**
    `python <kit root>/scripts/new-spec.py full "<title>"`.
-   It writes `docs/specs/<slug>.md` (or `spec.dir` from config) from
-   `<kit root>/templates/spec-full.md`, with status `DRAFT`. *Owner* and *Requested by* default to
+   It writes `docs/specs/<slug>.md` (or `spec.dir` from config) under the docs folder, from
+   `<kit root>/templates/spec-full.md`, with status `DRAFT`. The docs folder is the repo root.
+   With `docs.localDir` set, it is that git-excluded folder instead, so the file is not tracked,
+   and the script exits 2 if git would see it: run `docs-location.py --exclude` yourself and
+   re-run ([local docs](../zethus-conduct/SKILL.md#local-docs)). *Owner* and *Requested by* default to
    the person you work for, resolved by `<kit root>/scripts/identity.py`; pass `--owner` or
    `--requester` only for someone else, named as they write it. *Written by* is you, the agent,
    never the owner. If nobody can be resolved it exits 2: ask the person once for the name to

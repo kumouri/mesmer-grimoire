@@ -273,7 +273,7 @@ phase logs what it builds, in the script's run log.
 |---|---|---|---|---|
 | 0, in review (PR #102) | A new script in `zethus/scripts/`, `docs-location.py`, report-only, with its run log (`~/.copilot/zethus/logs/docs-location.log`): the folder `docs.localDir` would give in this checkout and, in a linked worktree, in the main checkout; which config set it; whether git ignores it; whether it is a git repo of its own; and every tracked file that names a spec or ADR path today (what `--local-leaks` would flag). Because question 2 chose the main checkout: a manual probe, recorded here, of whether the agent's `read` and `edit` tools reach that folder from a linked worktree on each surface Ceryce uses | **None**: nothing else reads `docs.localDir` yet | Sign-off of this spec | Its unit tests; the probe table |
 | 1, in review (PR #103) | The resolver (`docs_root()` in `_common.py`: most personal first, the main checkout's untracked config in a linked worktree, a usage error for a path outside the repo) and the pointer guards: the ignored-target rule, `--local-leaks` with `--body-file`, and walking `docs.localDir`. No writer uses the resolver yet | The ignored-target rule can newly fail a repo whose tracked doc links to an ignored file. Nothing else changes for a repo without the key | Phase 0 pushed | `test_zethus_local_docs.py` (below); `run-local-gates` green |
-| 2 | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
+| 2, in review (PR #105) | Writers and readers on the resolver: `new-spec` and `new-adr` (with the `check-ignore` refusal and the Mnemosyne pointer), `docs-location.py --exclude`, `run-local-gates` waivers, `gate-remediation-check`, `baseline-gates scope`; the session-start line; `zethus-pr-description`, `pr.md`, `implement-phase`, `pre-push-gates`, `spec-to-stories`, `zethus-setup-repo`, the agent's config list, the working agreement, `zethus-conduct`, the docs rules, the README, the example config | Local docs work end to end. A repo without the key is unchanged, which the tests pin | Phase 1 pushed | The test plan below; a fixture run with the key set leaves `git status` clean |
 | 3 | The folder as its own git repo, no remote (question 5). `docs-location.py --exclude` also runs `git init` there; `new-spec` and `new-adr` commit what they write; `implement-phase` commits the folder at each phase's end | Local docs keep history and survive `git clean -fdx` | Phase 2 pushed | Its tests, including F8's probe as a test |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
@@ -316,6 +316,24 @@ that path when asked, or start the session with `--add-dir` naming the main chec
   where the folder is, and its findings are shown as `main checkout <path>`.
 - **Phase 1.** Where git can't say which files it ignores (no git, not a work tree), the
   ignored-target rule is skipped and the summary says so in one line, rather than passing silently.
+- **Phase 1.** CI on Linux found that `C:/abs` slipped through the refusal there, because it is
+  not an absolute path on Linux. A Windows drive or share is now refused on every OS, since one
+  config can be read on both.
+- **Phase 2.** `--dir` on `new-spec` and `new-adr` is read like `spec.dir` and `adr.dir`: relative to
+  the local folder when the key is set.
+- **Phase 2.** The writers name what they wrote as `created <path> (local, not tracked)`, and from
+  a linked worktree as `main checkout <path>`. The ADR index line reads the same way.
+- **Phase 2.** `docs-location.py --exclude` appends the anchored, directory-only line
+  `/<docs.localDir>/`. It adds nothing when git already ignores the folder (`.copilot/` from the
+  README's recipe covers `.copilot/zethus`), and asks git again after writing, failing if a
+  negating pattern still un-ignores it.
+- **Phase 2.** A value the resolver refuses is a usage error (exit 2) in every script that asks it,
+  `run-local-gates` included. The session-start hook is fail-open, so there it is one line telling
+  the agent the value was refused, never an exception.
+- **Phase 2.** The leak scan is step 6 of `pre-push-gates`, after the gate run. The PR skill runs it
+  on the body file before asking to open the PR.
+- **Phase 2.** `baseline-gates scope`'s log says the spec directory is exempt from nothing in local
+  mode. Without the key its log line is unchanged.
 - **Phase 0.** The tracked lines it lists come from `git grep` for `<spec.dir>/` and `<adr.dir>/`.
   That is an upper bound on what `--local-leaks` will flag, since that check reads only the lines a
   branch adds and looks for the names of docs that are actually local.
@@ -374,7 +392,7 @@ fail. Drop the main-checkout lookup, and the linked-worktree test must fail.
 
 | Headline metric | Baseline (n, window) | Target | After (n, window) |
 |---|---|---|---|
-| Tracked files Zethus adds for one specced change with one ADR, in a repo set to keep docs local | 3 (spec, ADR, ADR index), by reading F1 and F2 | 0 | filled in after the build |
+| Tracked files Zethus adds for one specced change with one ADR, in a repo set to keep docs local | 3 (spec, ADR, ADR index), by reading F1 and F2 | 0 | 0: `git status` is empty after `new-spec` and `new-adr` with the key set, in `Phase2Writers.test_with_the_key_set_and_ignored_nothing_tracked_is_added` (n = 1 fixture repo per run, every CI run from Phase 2 on) |
 
 ## Out of scope
 
@@ -477,9 +495,12 @@ Telegram picker. Each reason is the one the spec gave for the option she chose.
 
 ## Docs updated in this change
 
-None describe it yet: this is the spec. The Zethus README gains one line pointing here. Phase 2
-updates the README, the example config, the skills and the rules files listed in
-[What changes](#what-changes).
+Phase 0 added the README's `docs-location.py` row. Phase 1 extended the `docs-pointer-check.py`
+row and the config-chain prose. Phase 2 updated the README's config table and local-docs paragraph,
+the example config, the agent's config list (both copies), the working agreement, `zethus-conduct`
+(*Local docs*), the docs rules, `zethus-pr-description`, `templates/pr.md`, `implement-phase`,
+`pre-push-gates`, `spec-to-stories`, `templates/story.md`, `zethus-setup-repo`, `write-spec-full`,
+`write-spec-minimum` and `write-adr`, and the docstrings of every script it changed.
 
 ## Self-check
 
