@@ -467,7 +467,10 @@ class CheckCostReproducesTableA(unittest.TestCase):
         self.assertEqual((approval.runs, approval.raw_lines), (26541, 53082))
         adr = next(r for r in self.rows if r.check == "new-adr")
         self.assertEqual((adr.runs, adr.raw_lines), (2888, 5776))
-        self.assertEqual(self.extra["new-adr"], {"given": 1444, "resolved": 1444})
+        split = self.extra["new-adr"]
+        self.assertEqual((split["given"], split["resolved"]), (1444, 1444))
+        # Before Phase 4 no run had --body-file, and nothing was refused for its body.
+        self.assertEqual((split["body"], split["template"], split["refused"]), (0, 2888, 0))
 
     def test_since_drops_older_lines(self):
         rows, _ = self.cc.measure(self.logs, since="2099-01-01")

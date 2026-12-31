@@ -440,7 +440,7 @@ merge them in first (F25).
 | 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
-| 4 | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
+| 4, in review (PR #109) | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -520,6 +520,53 @@ the three process rows can't show logging's share. What they do show is the hook
 (F8): about 200 ms per hook run on this machine, which is about 0.4 s per tool call for
 `approval_guard`'s `pre` and `post`. Logging is not the cost there. Merging those hooks is still
 [out of scope](#out-of-scope).
+
+**Phase 4** (one-call ADRs; built straight after Phase 0, stacked on its PR):
+
+- **`new-adr --body-file <md>`**, or `-` for stdin, with `--source` and `--enforced-where`. The
+  record is the template's header, its rows filled from flags, then the body as given. The
+  template's note to the author ("Delete this note.") is dropped, since nobody edits the file to
+  delete it. CRLF and a BOM in the body are normalised to LF.
+- **Validation before any write**, in `body_problems()`. The checks are every `##` heading of the
+  template, in its order and once each; no text before the first heading; no empty section; no
+  line of the template's guidance left in a section; no table cell still `…`; exactly one
+  **Chosen** row in the section whose template holds **Chosen**; no `{{…}}` placeholder; and
+  `--source` and `--enforced-where` given and not stand-ins (`_identity.is_placeholder`). The
+  headings and guidance are read from the template in use, so an `adr.template` override is
+  checked against itself. Each problem has a fixed code (`PROBLEMS`). All of them are printed at
+  once, the run exits 2, and the log gets `new-adr: refused: <codes>`, with codes only and never
+  the body's text.
+- **Never a half-written file.** `place_new()` writes a temporary file beside the record, then
+  moves it into place only while the name is free: `os.rename` on Windows, which refuses an
+  existing target, and `os.link` elsewhere. The index and a superseded record are replaced whole
+  with `os.replace`. A failure before the record is in place removes the temporary file and exits
+  1 with "Nothing was written". A failure after it names the step that failed, and the record on
+  disk is whole.
+- **`--supersedes <id>`** links the new record's *Supersedes* row. It sets the old record's
+  *Superseded by* row and its *Status* to `Superseded`, and changes no other byte, CRLF files
+  included. It also sets the old index row's status. An unknown id or a record already superseded
+  is a refusal found before any write.
+- **The write-adr skill** has four steps: compose the whole body in one new scratch file, write it
+  with one `--body-file` call, handle a refusal by re-creating the body file whole and running
+  the same command, then link from the spec and PR. *Changing a decision* is the same call with
+  `--supersedes`. The working agreement's ADR line says the same.
+- **`check-cost.py`** gives the re-measure's ADR rows (step 3). It splits `new-adr` writes by
+  `--body-file` or not, using the start line's `body=`; runs from before Phase 4 count as
+  *without*. It counts refusals by code. Per ADR file it counts, from `approval-guard.log`'s event
+  rows after the write, edit calls, failed edits, retried edits, whole-file overwrites, failed
+  patches and their `pre` to `post` wall time. A call whose result doesn't say whether it landed
+  makes the count read `unknown` or `≥n`.
+
+**Departures, each small.** Exit 1 is new: a write that failed, distinct from a refusal (2).
+A `##` heading the template doesn't have is allowed, since a misspelt required heading already
+shows as missing. `--source`, `--enforced-where` and `--supersedes` also work without
+`--body-file`, filling the bare template's rows. The index is replaced whole on every write
+rather than appended to, so it is never half-written either. The edit counts print summed by
+`--body-file` or not, and `--json` lists each file's counts. Neither prints a file name, because
+`check-cost.py` prints counts only. Edit tools are matched by exact name from fixed lists, like
+`session-review`'s `CATEGORY`, and a call names an ADR by its path argument, so an index edit that
+mentions the id is not counted. The target in [Before and after](#before-and-after), no edit on an
+ADR written with `--body-file`, is judged by the next re-measure, not by this PR.
 
 ## Pre-existing gate failures
 

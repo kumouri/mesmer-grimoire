@@ -33,7 +33,16 @@ and the footnote counts them. A later cache (Phase 3) logs ``cache: hit`` lines,
 hits. Other scripts' runs are grouped by mode and commit where the start line has a commit.
 
 **ADR runs** are split into ``--deciders`` given explicitly, the test suite's fingerprint (F13),
-and resolved.
+and resolved; and into written whole with ``--body-file`` and without (Phase 4). Refused runs are
+counted by each problem code ``new-adr`` named (``new-adr: refused: <codes>``). *How to
+re-measure*, step 3: for each ADR file, the tool calls on its path after ``new-adr`` wrote it, from
+``approval-guard.log``'s event rows: edit calls, failed edits (the result says the edit didn't
+land), retried edits (an edit after a failed one), whole-file overwrites (a create or full write
+once the file exists), failed patches (a shell command applying a patch that names the file and
+exits nonzero), and their wall time, ``pre`` row to ``post`` row. Tool names are matched exactly,
+by fixed lists. Where a host's result doesn't say whether a call landed, that count reads
+``unknown``, or ``≥n``, never a bare zero. The table sums the files by ``--body-file`` or not, and
+``--json`` gives each file's counts; no file name is printed.
 
 **Where it reads.** ``--logs`` (default ``~/.copilot/zethus/logs``): each script's own log, and
 ``identity.log`` for ``new-adr`` and ``new-spec`` lines written before they had their own. It
@@ -232,10 +241,16 @@ def repeat_key(name: str, fields: dict, msgs: list[str]) -> tuple | None:
     return (fields.get("mode", ""), head, sig)
 
 
-def writer_row(name: str, logs: Path, since: str | None) -> tuple[Row, dict[str, int]]:
-    """``new-adr`` / ``new-spec``: its own log (Phase 0 on) and ``identity.log`` (before)."""
+def writer_row(name: str, logs: Path, since: str | None) -> tuple[Row, dict]:
+    """``new-adr`` / ``new-spec``: its own log (Phase 0 on) and ``identity.log`` (before).
+
+    The split: ``--deciders`` given or resolved; for ``new-adr`` also written with ``--body-file``
+    or without (a run from before Phase 4 has no ``body=`` field, so it is *without*), the refused
+    runs and each problem code's count, and ``written``, one ``(stamp, file name, body)`` per
+    write, for :func:`adr_edits`. File names stay in memory: nothing prints them."""
     row = Row(name, catch_label="writes")
-    split = {"given": 0, "resolved": 0}
+    split: dict = {"given": 0, "resolved": 0, "body": 0, "template": 0, "refused": 0,
+                   "problems": {}, "written": []}
     own, ident = logs / f"{name}.log", logs / "identity.log"
     row.observable = own.is_file() or ident.is_file()
     for path in (own, ident):
@@ -244,6 +259,13 @@ def writer_row(name: str, logs: Path, since: str | None) -> tuple[Row, dict[str,
             mine = [m for m in run.msgs if m.startswith(f"{name}:")]
             row.raw_lines += sum(1 for m in mine
                                  if not START_RE.match(m) and not EXIT_RE.match(m))
+            start = next((START_RE.match(m) for m in mine if START_RE.match(m)), None)
+            body = dict(KV_RE.findall(start.group(2))).get("body", "none") if start else "none"
+            refused = next((m for m in mine if m.startswith(f"{name}: refused: ")), None)
+            if refused:
+                split["refused"] += 1
+                for code in refused.split(": ", 2)[2].split(", "):
+                    split["problems"][code] = split["problems"].get(code, 0) + 1
             wrote = sum(1 for m in mine if m.startswith(f"{name}: wrote "))
             if not wrote:
                 continue
@@ -255,7 +277,152 @@ def writer_row(name: str, logs: Path, since: str | None) -> tuple[Row, dict[str,
             given = any(m.endswith(": given explicitly; resolution not needed") for m in run.msgs) \
                 or any(START_RE.match(m) and "deciders=given" in m for m in mine)
             split["given" if given else "resolved"] += wrote
+            with_body = body in ("file", "stdin")
+            split["body" if with_body else "template"] += wrote
+            # A run's last stamp: no edit can come before the run that wrote the file has ended.
+            for m in mine:
+                shown = WROTE_RE.match(m)
+                if shown:
+                    split["written"].append((run.last, shown.group(1), with_body))
     return row, split
+
+
+# --------------------------------------------------------------------------- ADR edits
+#
+# How to re-measure, step 3: for each ADR file, the tool calls on its path after new-adr wrote it,
+# read from approval_guard's event rows. Tool names are matched exactly, like session-review's
+# CATEGORY: a name not listed is not counted, rather than guessed at.
+
+WROTE_RE = re.compile(r"^new-adr: wrote (?:main checkout )?(\S+\.md)")
+EDIT_TOOLS = frozenset((
+    "edit", "multiedit", "str_replace", "str_replace_editor", "insert", "edit_file", "apply_patch",
+    "insert_edit_into_file", "replace_string_in_file", "multi_replace_string_in_file",
+    "copilot_replacestring", "copilot_insertedit", "copilot_applypatch"))
+CREATE_TOOLS = frozenset(("create", "write", "write_file", "create_file", "copilot_createfile"))
+SHELL_TOOLS = frozenset(("powershell", "bash", "shell", "pwsh", "cmd", "run_in_terminal",
+                         "terminal", "local_shell", "exec_command", "shell_command", "execute",
+                         "runinterminal"))
+PATH_KEYS = ("path", "file_path", "filePath", "file", "filename", "target_file", "notebook_path")
+PATCH_RE = re.compile(r"\bgit\s+apply\b|\bpatch\b|\bapply_patch\b", re.I)
+EXIT_CODE_RE = re.compile(r"exit code (\d+)")
+FAILED = ("failure", "error", "rejected", "denied")
+
+
+def _names(args, name: str, path_only: bool) -> bool:
+    """Whether a tool call's clipped arguments name the file ``name``: by its path argument when
+    it has one, else (or for a shell command) anywhere in its values."""
+    if isinstance(args, dict):
+        paths = [str(args[k]) for k in PATH_KEYS if k in args]
+        if paths:
+            return any(p.replace("\\", "/").rstrip("/").endswith(name) for p in paths)
+        if path_only:
+            return False
+        return any(name in str(v) for v in args.values())
+    return not path_only and name in str(args or "")
+
+
+def _landed(result) -> bool | None:
+    """Did the call do what it asked? ``None`` when the host's result doesn't say."""
+    if not isinstance(result, dict):
+        return None
+    kind = str(result.get("resultType", result.get("result_type", ""))).lower()
+    text = str(result.get("textResultForLlm", ""))
+    code = EXIT_CODE_RE.search(text)
+    if code:
+        return code.group(1) == "0" and kind not in FAILED
+    if kind in FAILED:
+        return False
+    if kind == "success":
+        return True
+    ok = str(result.get("success", "")).lower()
+    return {"true": True, "false": False}.get(ok)
+
+
+def _seconds(a: str, b: str) -> float:
+    return max(0.0, (_stamp(b) - _stamp(a)).total_seconds())
+
+
+def adr_edits(logs: Path, since: str | None, written: list[tuple[str, str, bool]]) -> dict | None:
+    """Per ADR file, the edits after ``new-adr`` wrote it, from ``approval-guard.log``; ``None``
+    when that log isn't there. Each count is a lower bound where the host's result was silent:
+    ``unknown`` says how many calls that was, so a silent host never reads as zero failures."""
+    path = logs / "approval-guard.log"
+    if not path.is_file():
+        return None
+    events = [r for r in read_rows(path, since) if "hook" in r and r.get("mode") in ("pre", "post")]
+    # One pass: the calls that could touch a file, each paired with its result row (the next
+    # ``post`` row of the same session and tool). Each ADR then looks only at those.
+    calls, waiting = [], {}
+    for r in events:
+        tool = str(r.get("tool", "")).lower()
+        key = (r.get("session"), tool)
+        if r.get("mode") == "post":
+            if waiting.get(key):
+                waiting[key].pop(0)["post"] = r
+            continue
+        kind = ("edit" if tool in EDIT_TOOLS else "create" if tool in CREATE_TOOLS else
+                "patch" if tool in SHELL_TOOLS and PATCH_RE.search(str(r.get("args", ""))) else "")
+        if kind:
+            call = {"pre": r, "kind": kind, "post": None}
+            calls.append(call)
+            waiting.setdefault(key, []).append(call)
+    files = []
+    for stamp, shown, with_body in written:
+        name = shown.replace("\\", "/").rsplit("/", 1)[-1]
+        f = {"body": with_body, "edits": 0, "failed": 0, "retried": 0, "overwrites": 0,
+             "patches": 0, "failed_patches": 0, "unknown": 0, "wall_s": 0.0}
+        last_failed = False
+        for call in calls:
+            pre, post, is_patch = call["pre"], call["post"], call["kind"] == "patch"
+            if str(pre.get("ts", "")) <= stamp:
+                continue
+            if not _names(pre.get("args"), name, path_only=not is_patch):
+                continue
+            is_create = call["kind"] == "create"
+            landed = _landed(post.get("result")) if post else None
+            if post:
+                f["wall_s"] += _seconds(str(pre["ts"]), str(post.get("ts", pre["ts"])))
+            f["unknown"] += landed is None
+            if is_patch:
+                f["patches"] += 1
+                f["failed_patches"] += landed is False
+                continue
+            f["edits"] += 1
+            f["overwrites"] += is_create
+            f["retried"] += last_failed
+            f["failed"] += landed is False
+            last_failed = landed is False
+        files.append(f)
+    return {"files": files}
+
+
+def _count(n: int, unknown: int) -> str:
+    """A count that is a lower bound when some results were silent: never a bare zero then."""
+    if not unknown:
+        return _num(n)
+    return f"unknown ({unknown} silent)" if not n else f"≥{_num(n)} ({unknown} silent)"
+
+
+def render_adr_edits(edits: dict | None) -> list[str]:
+    if edits is None:
+        return ["ADR edits after new-adr wrote them: not observable (no approval-guard.log)."]
+    out = ["ADR edits after new-adr wrote the file (approval-guard.log; the target is none for an "
+           "ADR written with --body-file):", "",
+           "| ADRs | Count | Edited afterwards | Edit calls | Failed edits | Retried edits "
+           "| Whole-file overwrites | Failed patches | Wall s |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for label, with_body in (("with --body-file", True), ("without", False)):
+        fs = [f for f in edits["files"] if f["body"] is with_body]
+        total = {k: sum(f[k] for f in fs) for k in ("edits", "failed", "retried", "overwrites",
+                                                    "patches", "failed_patches", "unknown",
+                                                    "wall_s")}
+        touched = sum(1 for f in fs if f["edits"] or f["patches"])
+        silent = total["unknown"]
+        out.append(f"| {label} | {_num(len(fs))} | {_num(touched)} | {_num(total['edits'])} | "
+                   f"{_count(total['failed'], silent)} | {_count(total['retried'], silent)} | "
+                   f"{_num(total['overwrites'])} | {_count(total['failed_patches'], silent)} | "
+                   f"{total['wall_s']:.1f} |")
+    return out
 
 
 def hook_rows(logs: Path, since: str | None) -> list[Row]:
@@ -292,7 +459,10 @@ def measure(logs: Path, since: str | None = None) -> tuple[list[Row], dict]:
     for name, _log in WRITERS:
         row, split = writer_row(name, logs, since)
         rows.append(row)
+        written = split.pop("written")
         extra[name] = split
+        if name == "new-adr":
+            extra["adr-edits"] = adr_edits(logs, since, written)
     rows += hook_rows(logs, since)
     for name, log in LATER:
         rows.append(script_row(name, logs / log, since,
@@ -337,10 +507,18 @@ def render(rows: list[Row], extra: dict, since: str | None) -> str:
                     f"commit and gate commands both matched; the other {bg.runs - bg.matchable} "
                     "runs lacked the identifiers to match."]
     adr = extra.get("new-adr", {})
+    problems = adr.get("problems", {})
     out += ["", f"new-adr writes: {_num(adr.get('given', 0))} with --deciders given explicitly "
-                f"(the test suite's fingerprint), {_num(adr.get('resolved', 0))} resolved.",
-            "~ marks whole-second stamps (lines from before Phase 0); unavailable means the log "
-            "holds no duration for it, never zero."]
+                f"(the test suite's fingerprint), {_num(adr.get('resolved', 0))} resolved; "
+                f"{_num(adr.get('body', 0))} written whole with --body-file, "
+                f"{_num(adr.get('template', 0))} without.",
+            f"new-adr refusals: {_num(adr.get('refused', 0))}"
+            + (": " + ", ".join(f"{code} {_num(n)}" for code, n in sorted(problems.items()))
+               if problems else "") + "."]
+    if "adr-edits" in extra:
+        out += [""] + render_adr_edits(extra["adr-edits"])
+    out += ["", "~ marks whole-second stamps (lines from before Phase 0); unavailable means the log "
+                "holds no duration for it, never zero."]
     return "\n".join(out)
 
 

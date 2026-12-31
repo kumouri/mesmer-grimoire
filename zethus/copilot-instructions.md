@@ -198,8 +198,9 @@ or ask. Never guess one.
 - A choice guarding something destructive or irreversible stays an explicit choice: its options say
   what happens, none is preselected, and no answer (a dismissed picker, silence, a run with no one
   to ask) means don't.
-- A decision made in chat binds nothing until it is written down. Record it as an ADR
-  (`python <kit root>/scripts/new-adr.py "…"`) in the same change.
+- A decision made in chat binds nothing until it is written down. Record it as an ADR in the same
+  change, composed whole and written in one `python <kit root>/scripts/new-adr.py "…" --body-file
+  <scratch file>` call, never edited afterwards (the write-adr skill).
 - If a question is still open, label it open. Never fill it in with a default you invented.
 
 ## Tests and gates
