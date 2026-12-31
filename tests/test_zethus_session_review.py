@@ -1373,14 +1373,14 @@ class Shape(Store):
     def test_a_tight_line_limit_cuts_detail_rows_only_and_says_so_first(self):
         self.copilot_session(self.fire_everything(), age=1)
         self.copilot_session(self.fire_everything(), age=2)
-        code, out = self.scan_all("--max-lines", "50")
+        code, out = self.scan_all("--max-lines", "60")
         self.assertEqual(code, 0, out)
         text = self.text()
         body, appendix = mod.report_lines(text)
-        self.assertLessEqual(body, 50)
-        self.assertGreater(appendix, 50, "the limit doesn't count the definitions")
+        self.assertLessEqual(body, 60)
+        self.assertGreater(appendix, 60, "the limit doesn't count the definitions")
         top = text.splitlines()[:4]
-        self.assertRegex(top[1], r"^Shortened to fit 50 lines: \d+ findings lost their session lists or breakdowns\.$")
+        self.assertRegex(top[1], r"^Shortened to fit 60 lines: \d+ findings lost their session lists or breakdowns\.$")
         self.assertRegex("\n".join(top), r"--max-lines \d+ shows the whole report\.")
         self.assertRegex(text, r"[A-Z][\w ,-]+: count \d+\. Sessions: Session 1")
         self.assert_every_definition(text)
@@ -1391,10 +1391,10 @@ class Shape(Store):
     def test_the_cuts_go_to_counts_and_then_to_the_session_lists_before_refusing(self):
         for i in range(40):
             self.copilot_session(self.fire_everything() if i % 2 else "garbage\n", age=i + 1)
-        code, out = self.scan_all("--max-lines", "46", "--max-sessions", "40")
+        code, out = self.scan_all("--max-lines", "56", "--max-sessions", "40")
         self.assertEqual(code, 0, out)
         text = self.text()
-        self.assertIn("Shortened to fit 46 lines: the session table and session lists became counts.", text)
+        self.assertIn("Shortened to fit 56 lines: the session table and session lists became counts.", text)
         self.assertIn("Could not read, so their failures are unknown, not zero: 20 sessions.", text)
         self.assertRegex(text, r"\nLong stall: count \d+\.\n")
         self.assert_every_definition(text)
@@ -1464,6 +1464,193 @@ class Shape(Store):
         self.assertEqual(mod._duration(59), "0m")
         self.assertEqual(mod._duration(3660), "1h 1m")
         self.assertEqual(mod._duration(90000), "1d 1h 0m")
+
+
+# ------------------------------------------------------------------------------- time by stage
+
+def spec_path_session() -> Cop:
+    """A whole spec-path task, with every gap known (seconds from the file's start in brackets):
+    ask [60]; base-freshness [120-180]; survey [240-300]; a read [600-660]; new-spec [900-960]; a spec
+    edit; reply [1200]. Ask [3000]; code edit [3060]; pytest [3300]; docs-pointer-check [3600];
+    base-freshness again [3720], pre-push's, so no new stage; run-local-gates [3840]; reply [4200].
+    Ask [4800]; gh pr create [4860]; reply [5100]."""
+    return (Cop().ask("start the task", gap=60)
+            .shell("python zethus/scripts/base-freshness.py", gap=60, duration=60)
+            .shell("python zethus/scripts/baseline-gates.py survey", gap=60, duration=60)
+            .tool("view", {"path": "src/a.py"}, gap=300, duration=60)
+            .shell("python zethus/scripts/new-spec.py --title x", gap=240, duration=60)
+            .edit(path="docs/spec.md", gap=60, duration=60)
+            .say("The spec is ready. Sign it off?", gap=120)
+            .ask("signed off", gap=1800)
+            .edit(path="src/a.py", gap=60, duration=60)
+            .shell("python -m pytest -q", gap=180, duration=60)
+            .shell("python zethus/scripts/docs-pointer-check.py", gap=240, duration=60)
+            .shell("python zethus/scripts/base-freshness.py --as-is", gap=60, duration=60)
+            .shell("python zethus/scripts/run-local-gates.py", gap=60, duration=60)
+            .say("Gates are green. Push?", gap=300)
+            .ask("yes", gap=600)
+            .shell("gh pr create --fill", gap=60, duration=60)
+            .say("Opened.", gap=180))
+
+
+def no_script_session() -> Cop:
+    """No Zethus script: 9 minutes of agent time (60-300, 900-1200) and 10 of waiting (300-900)."""
+    return (Cop().ask("fix it", gap=60).shell("npm test", gap=60, duration=60).say("ok", gap=120)
+            .ask("and now?", gap=600).say("done", gap=300))
+
+
+class TimeByStage(Store):
+    """check-cost.md §2, Phase 2: *Time by stage*, inferred from the Zethus scripts each session ran."""
+
+    def rows(self, text: str) -> dict[str, tuple[str, str, str]]:
+        section = text[text.index(mod.TEMPLATES["h_stages"]):text.index(mod.TEMPLATES["h_patterns"])]
+        found = re.findall(r"^\| ([A-Z][\w -]+?) \| ((?:\d+h )?\d+m) \| ((?:\d+h )?\d+m) \| (\d+) \|$", section, re.M)
+        return {stage: (agent, waiting, sessions) for stage, agent, waiting, sessions in found}
+
+    def test_known_script_calls_and_gaps_give_known_minutes_per_stage(self):
+        self.copilot_session(spec_path_session())
+        code, out = self.scan_all()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.rows(self.text()), {
+            "Orient": ("3m", "0m", "1"), "Research": ("10m", "0m", "1"), "Spec": ("6m", "0m", "1"),
+            "Sign-off wait": ("0m", "30m", "1"), "Implement": ("4m", "0m", "1"), "Tests": ("5m", "0m", "1"),
+            "Docs": ("4m", "0m", "1"), "Gates": ("7m", "10m", "1"), "PR": ("4m", "0m", "1"),
+            "Before the first stage": ("1m", "0m", "1")})
+        self.assertNotIn("Stages not seen", self.text(), "every stage was seen")
+
+    def test_the_marks_follow_the_scripts_and_research_starts_where_orient_ended(self):
+        marks = mod.stage_marks(self.read(spec_path_session()))
+        at = [round(t - START) for t, _ in marks]
+        self.assertEqual([stage for _, stage in marks], list(mod.STAGES[:3]) + list(mod.STAGES[4:]))
+        self.assertEqual(at, [120, 300, 900, 3060, 3300, 3600, 3840, 4860])
+
+    def test_a_session_with_no_zethus_script_shows_no_stage_seen_never_zero(self):
+        self.copilot_session(no_script_session())
+        code, out = self.scan_all()
+        self.assertEqual(code, 0, out)
+        text = self.text()
+        self.assertEqual(self.rows(text), {"No stage seen": ("9m", "10m", "1")})
+        self.assertIn("Stages not seen: Orient; Research; Spec; Sign-off wait; Implement; Tests; Docs; Gates; PR.",
+                      text)
+
+    def test_sessions_add_up_and_each_is_counted_where_its_stages_were_seen(self):
+        self.copilot_session(spec_path_session(), age=1)
+        self.copilot_session(spec_path_session(), age=2)
+        self.copilot_session(no_script_session(), age=3)
+        self.assertEqual(self.scan_all()[0], 0)
+        rows = self.rows(self.text())
+        self.assertEqual(rows["Orient"], ("6m", "0m", "2"))
+        self.assertEqual(rows["Sign-off wait"], ("0m", "1h 0m", "2"))
+        self.assertEqual(rows["No stage seen"], ("9m", "10m", "1"))
+
+    def test_a_store_with_no_time_per_step_is_time_unknown_not_zero(self):
+        folder = self.home / ".config" / "Code" / "User" / "workspaceStorage" / "abc" / "chatSessions"
+        folder.mkdir(parents=True)
+        state = {"version": 3, "sessionId": "s", "requests": [{
+            "requestId": "r", "timestamp": START * 1000, "message": {"text": "add a flag"},
+            "response": [{"kind": "toolInvocationSerialized", "toolId": "run_in_terminal", "isComplete": True,
+                          "toolSpecificData": {"commandLine": {"original": "python s/base-freshness.py"}}},
+                         {"value": "ok"}]}]}
+        (folder / "s.json").write_text(json.dumps(state), encoding="utf-8")
+        self.copilot_session(no_script_session())
+        self.assertEqual(self.scan_all()[0], 0)
+        text = self.text()
+        self.assertEqual(self.rows(text), {"No stage seen": ("9m", "10m", "1")}, "the VS Code session isn't in it")
+        self.assertIn("Time unknown, so not in the table: 1 sessions, with no time recorded for each step.", text)
+
+    def test_only_a_selection_of_unreadable_sessions_has_no_section(self):
+        self.copilot_session("garbage\n")
+        self.assertEqual(self.scan_all()[0], 0)
+        self.assertNotIn(mod.TEMPLATES["h_stages"], self.text())
+        self.assertNotIn(mod.TEMPLATES["h_stage_defs"], self.text())
+
+    def test_the_lookup_is_exact_and_holds_no_text(self):
+        cases = {
+            "python zethus/scripts/base-freshness.py --as-is": mod.ORIENT,
+            "& python '.\\kit\\scripts\\identity.py'": mod.ORIENT,
+            "python3 .github/zethus/scripts/baseline-gates.py survey": mod.ORIENT,
+            "python .github/zethus/scripts/baseline-gates.py scope --phase 1": "",
+            "cd repo && python zethus/scripts/new-spec.py --title x": mod.SPEC,
+            "python scripts/docs-pointer-check.py": mod.DOCS,
+            "python scripts/run-local-gates.py --list": mod.GATES,
+            "gh pr create --fill --base develop": mod.PR,
+            "gh pr view 12": "",
+            "python -m pytest -q": mod.TESTS, "python -m unittest discover -s tests": mod.TESTS,
+            "pytest tests": mod.TESTS, "npm test": mod.TESTS, "npm run test": mod.TESTS, "mvn -q test": mod.TESTS,
+            "./gradlew test": mod.TESTS, "go test ./...": mod.TESTS, "cargo test": mod.TESTS,
+            "dotnet test": mod.TESTS,
+            "npm install": "", "go build ./...": "", "mvn package": "", "python my-base-freshness.py": "",
+            "python zethus/scripts/check-cost.py": "", "git status": "",
+        }
+        for command, stage in cases.items():
+            self.assertEqual(mod.action("powershell", 0.0, 1.0, command=command).stage, stage, command)
+        self.assertEqual(mod.action("view", 0.0, path="zethus/scripts/run-local-gates.py").stage, "", "a read isn't a run")
+        act = mod.action("bash", 0.0, command="python new-spec.py " + MARKERS["title"])
+        self.assertEqual(MARKER_RE.findall(repr(act)), [])
+
+    def marks_of(self, body: Cop) -> list[str]:
+        return [stage for _, stage in mod.stage_marks(self.read(body))]
+
+    def test_an_orient_script_in_the_work_is_no_new_orient_but_after_a_pr_it_is(self):
+        body = (Cop().ask("go").shell("python s/base-freshness.py").edit(path="src/a.py")
+                .shell("python s/base-freshness.py --as-is").shell("python s/run-local-gates.py")
+                .shell("gh pr create").shell("python s/base-freshness.py").say("next"))
+        self.assertEqual(self.marks_of(body), [mod.ORIENT, mod.RESEARCH, mod.IMPLEMENT, mod.GATES, mod.PR,
+                                               mod.ORIENT, mod.RESEARCH])
+
+    def test_a_test_runner_starts_tests_only_once_implementing_began(self):
+        body = Cop().ask("go").shell("python s/identity.py").shell("pytest").edit(path="a.py").shell("pytest").say("ok")
+        self.assertEqual(self.marks_of(body), [mod.ORIENT, mod.RESEARCH, mod.IMPLEMENT, mod.TESTS])
+        self.assertEqual(self.marks_of(Cop().ask("go").shell("pytest").edit(path="a.py").say("ok")), [],
+                         "nothing but a Zethus script starts the first stage")
+
+    def test_a_doc_edit_is_not_implementing(self):
+        body = Cop().ask("go").shell("python s/new-spec.py").edit(path="docs/spec.md").say("ok")
+        self.assertEqual(self.marks_of(body), [mod.SPEC])
+
+    def test_the_section_passes_the_check_and_its_reading_is_at_the_end(self):
+        self.copilot_session(spec_path_session())
+        self.copilot_session(Shape.fire_everything(self), age=2)
+        self.assertEqual(self.scan_all()[0], 0)
+        text = self.text()
+        mod.check_report(text, True)
+        lines = text.splitlines()
+        at = lines.index(mod.TEMPLATES["h_stages"])
+        self.assertLess(lines.index(mod.TEMPLATES["h_pairing"]), at)
+        self.assertLess(at, lines.index(mod.TEMPLATES["h_patterns"]))
+        self.assertEqual(lines[at + 2], mod.TEMPLATES["st_approx"], "the approximation is said in the section")
+        self.assertLess(lines.index(mod.TEMPLATES["h_defs"]), lines.index(mod.TEMPLATES["h_stage_defs"]))
+        self.assertIn("\n".join(mod.STAGE_NOTES), text)
+        body, appendix = mod.report_lines(text)
+        self.assertEqual(lines[body + 1], mod.TEMPLATES["h_defs"])
+        for line in mod.STAGE_NOTES:
+            self.assertLessEqual(len(line), mod.WIDTH, line)
+            self.assertTrue(line.isascii(), line)
+
+    def test_the_reading_alone_is_the_appendix_when_no_pattern_fired(self):
+        self.copilot_session(Cop().ask("what is this?").shell("python s/identity.py").say("a thing"))
+        self.assertEqual(self.scan_all()[0], 0)
+        text = self.text()
+        body, appendix = mod.report_lines(text)
+        self.assertEqual(text.splitlines()[body + 1], mod.TEMPLATES["h_stage_defs"])
+        self.assertEqual(appendix, len(mod.STAGE_NOTES) + 3)
+
+    def test_a_stage_list_is_typed_like_every_hole(self):
+        self.assertTrue(mod.allowed_lines(True).fullmatch("Stages not seen: Spec; Docs."))
+        self.assertFalse(mod.allowed_lines(True).fullmatch("Stages not seen: Spec; " + MARKERS["title"] + "."))
+        self.assertFalse(mod.allowed_lines(True).fullmatch("| " + MARKERS["title"] + " | 1m | 1m | 1 |"))
+
+    def test_the_run_log_says_how_many_sessions_had_a_stage(self):
+        log = Path(self._tmp.name) / "session-review.log"
+        os.environ["ZETHUS_SESSION_REVIEW_LOG"] = str(log)
+        self.copilot_session(spec_path_session(), age=1)
+        self.copilot_session(no_script_session(), age=2)
+        self.copilot_session("garbage\n", age=3)
+        self.assertEqual(self.scan_all()[0], 0)
+        lines = [re.sub(r"^\S+ \[\S+\] ", "", ln) for ln in log.read_text(encoding="ascii").splitlines()]
+        at = lines.index("session-review: read 2, partly read 0, could not read 1, no exchanges 0")
+        self.assertEqual(lines[at + 1], "session-review: time by stage: 1 sessions with a stage, 1 with no stage seen, "
+                                        "0 with time unknown")
 
 
 # ------------------------------------------------------------------------------- refusals and the log

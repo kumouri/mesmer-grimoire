@@ -1044,7 +1044,7 @@ catch, and which session stores were checked against a real session.
 | Piece | Installs to | Purpose |
 |---|---|---|
 | [`skills/session-review`](skills/session-review/SKILL.md) | `.github/skills/` | The procedure: list, select with the question tool, scan, hand over the file as written |
-| [`scripts/session-review.py`](scripts/session-review.py) | `.github/zethus/scripts/` | `list` (on-screen only), `scan --select ...` and `census` (counts per store, file layout and host version only). Reads read-only, no network, spawns nothing. Writes the report, by default outside any git working tree, and a run log in the same checked vocabulary, `~/.copilot/zethus/logs/session-review.log` (`ZETHUS_SESSION_REVIEW_LOG`, `off` for none). A refusal has a code, `R1` to `R8`, and prints to stdout and stderr. Exit codes: `0` listed, counted or written · `1` refused · `2` usage error |
+| [`scripts/session-review.py`](scripts/session-review.py) | `.github/zethus/scripts/` | `list` (on-screen only), `scan --select ...` and `census` (counts per store, file layout and host version only). The report includes *Time by stage*: agent and waiting time per Zethus stage, inferred from the Zethus scripts each session ran. Reads read-only, no network, spawns nothing. Writes the report, by default outside any git working tree, and a run log in the same checked vocabulary, `~/.copilot/zethus/logs/session-review.log` (`ZETHUS_SESSION_REVIEW_LOG`, `off` for none). A refusal has a code, `R1` to `R8`, and prints to stdout and stderr. Exit codes: `0` listed, counted or written · `1` refused · `2` usage error |
 
 New config keys, all optional defaults a flag can also set (see
 [`zethus.config.example.json`](zethus.config.example.json)): `sessionReview.listLimit`,
