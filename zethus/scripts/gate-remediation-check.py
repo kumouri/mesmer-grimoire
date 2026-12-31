@@ -32,7 +32,9 @@ A ``DRAFT`` spec may carry ``PENDING`` rows: that is the question waiting for th
 
 The run log is ``~/.copilot/zethus/logs/gate-remediation-check.log`` unless ``--log`` or
 ``$ZETHUS_GATE_REMEDIATION_LOG`` names another (``off`` turns it off): the common start line, the
-spec count, how many had problems, and ``exit <code> in <seconds>s``.
+spec count, how the gate list was resolved (from config, discovered, or reused from the listing or
+gate run that just resolved it: ``run-local-gates``' resolver), how many had problems, and
+``exit <code> in <seconds>s``.
 """
 from __future__ import annotations
 
@@ -50,8 +52,12 @@ LOG_ENV = "ZETHUS_GATE_REMEDIATION_LOG"
 LOG_NAME = "gate-remediation-check.log"
 
 
-def gate_names(repo: Path, config: dict) -> set[str] | None:
-    """The repo's gate names, or ``None`` if they can't be listed (then names aren't checked)."""
+def gate_names(repo: Path, config: dict, config_path: Path | None = None,
+               log=None) -> set[str] | None:
+    """The repo's gate names, or ``None`` if they can't be listed (then names aren't checked).
+
+    Listed by ``run-local-gates``' own resolver, so a discovered list the listing or the gate run
+    just resolved is reused rather than discovered again (``docs/check-cost.md`` §5.2)."""
     try:
         path = Path(__file__).resolve().parent / "run-local-gates.py"
         spec = importlib.util.spec_from_file_location("run_local_gates", path)
@@ -60,7 +66,8 @@ def gate_names(repo: Path, config: dict) -> set[str] | None:
         # without this the import failed every time and the gate names were never checked.
         sys.modules.setdefault("run_local_gates", mod)
         spec.loader.exec_module(mod)
-        gates = mod.gates_from_config(config) or mod.discover(repo)[0]
+        gates = mod.resolve_gates(repo, config, config_path, log,
+                                  getattr(log, "run_id", "-")).gates
         return {g.name.lower() for g in gates} or None
     except Exception:
         return None
@@ -138,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
 def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
-        config, _ = load_config(repo, args.config)
+        config, config_path = load_config(repo, args.config)
         files = [Path(s) if Path(s).is_absolute() else Path.cwd() / s for s in args.specs]
         where = docs_root(repo, args.config)
         if not files:
@@ -153,7 +160,7 @@ def _main(args, log: RunLog) -> int:
             log("  verdict: no specs found")
             print("gate-remediation-check: no specs found")
             return 0
-        names = gate_names(repo, config)
+        names = gate_names(repo, config, config_path, log)
         bad = 0
         for f in files:
             if not f.is_file():

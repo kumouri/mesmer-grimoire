@@ -117,6 +117,74 @@ def _read(path: str) -> str:
         os.close(fd)
 
 
+CHECKPOINT_MINUTES = 60   # how long a checkpoint's fetch, or a resolved gate list, is reused
+
+
+def git_dirs(start: Path | str | None = None) -> tuple[str, str, str] | None:
+    """``(top, git_dir, common_dir)`` for the work tree holding ``start``, read from the files under
+    ``.git`` with no git process; ``None`` outside a work tree. ``git_dir`` is the worktree's own
+    (what ``git rev-parse --git-path`` puts a per-worktree file under), ``common_dir`` the clone's.
+    """
+    try:
+        here = os.path.abspath(str(start) if start is not None else os.getcwd())
+        top = here
+        while not os.path.exists(os.path.join(top, ".git")):
+            parent = os.path.dirname(top)
+            if parent == top:
+                return None
+            top = parent
+        git_dir = os.path.join(top, ".git")
+        if os.path.isfile(git_dir):
+            line = _read(git_dir)
+            if not line.startswith("gitdir:"):
+                return None
+            git_dir = os.path.normpath(os.path.join(top, line[len("gitdir:"):].strip()))
+        common = git_dir
+        pointer = _read(os.path.join(git_dir, "commondir"))
+        if pointer:
+            common = os.path.normpath(os.path.join(git_dir, pointer))
+        return top, git_dir, common
+    except (OSError, ValueError):
+        return None
+
+
+def worktree_file(start: Path | str | None, name: str) -> Path | None:
+    """``<worktree git dir>/<name>``: a file of this worktree's that is never committed, such as
+    ``zethus/gate-list.json``; ``None`` outside a work tree."""
+    dirs = git_dirs(start)
+    return Path(dirs[1]) / name if dirs else None
+
+
+def read_json(path: Path | None) -> dict | None:
+    """A JSON object from ``path``, or ``None`` if it is missing, unreadable or not an object."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def write_json_atomic(path: Path | None, data: dict) -> bool:
+    """Write ``data`` to ``path`` through a temporary file and a rename, so a reader never sees half
+    of it. Never raises: what is stored here is a saving, never a result. ``True`` if written."""
+    if path is None:
+        return False
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False
+
+
 def run_identifiers(start: Path | None = None) -> dict[str, str]:
     """The identifiers a repeat is found by: ``repo`` (the clone, shared by its worktrees) and
     ``worktree``, each a hash of its resolved root; ``head`` (12 characters); ``branch``; and
@@ -129,23 +197,10 @@ def run_identifiers(start: Path | None = None) -> dict[str, str]:
     ids = {"repo": "-", "worktree": "-", "head": "-", "branch": "-",
            "session": os.environ.get(SESSION_ENV, "").strip()[:12] or "-"}
     try:
-        here = os.path.abspath(str(start) if start is not None else os.getcwd())
-        top = here
-        while not os.path.exists(os.path.join(top, ".git")):
-            parent = os.path.dirname(top)
-            if parent == top:
-                return ids
-            top = parent
-        git_dir = os.path.join(top, ".git")
-        if os.path.isfile(git_dir):
-            line = _read(git_dir)
-            if not line.startswith("gitdir:"):
-                return ids
-            git_dir = os.path.normpath(os.path.join(top, line[len("gitdir:"):].strip()))
-        common = git_dir
-        pointer = _read(os.path.join(git_dir, "commondir"))
-        if pointer:
-            common = os.path.normpath(os.path.join(git_dir, pointer))
+        dirs = git_dirs(start)
+        if dirs is None:
+            return ids
+        top, git_dir, common = dirs
         ids["worktree"] = _id_hash(top)
         ids["repo"] = _id_hash(common)
         head = _read(os.path.join(git_dir, "HEAD"))

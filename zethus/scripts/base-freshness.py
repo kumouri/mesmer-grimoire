@@ -98,10 +98,25 @@ whatever the branch's freshness, so it can never stop a stage. ``--base-for BRAN
 base a branch of that name gets, and its chain, and exits 0 too: Stage 0 uses it to know what to
 cut a new branch from, and what its PR targets.
 
+**A lookup that follows a checkpoint reuses its fetch** (``docs/base-freshness-cadence.md``,
+amendment of 2026-12-30). A checkpoint run (the gating form, or ``--as-is``) always fetches. It
+first deletes the last checkpoint's record, then, once its fetch has succeeded, writes
+``zethus/checkpoint-fetch.json`` in the worktree's git directory: the run id and time, the remote,
+the base, its ref and commit, the merge-base, and each parent's ``ls-remote`` answer. With
+``--reuse-fetch``, ``--merge-base-only`` and ``--base-for`` use that record instead of fetching,
+when it names the same remote and is at most 60 minutes old: no fetch, no ``ls-remote`` for a
+parent it answered, and the merge-base computed locally from ``HEAD`` and the fetched ref. The
+report says so (``fetch    reused from this checkpoint's run …``). Otherwise they fetch as usual and
+log why not. ``--reuse-fetch`` on a checkpoint run is a usage error: a fetch is never reused across
+checkpoints, since that could miss remote changes. Only a step that follows a checkpoint passes it
+(the PR description's lookups, after pre-push); a lookup without it fetches as it always did.
+
 **The run log.** Every run writes which base was chosen for which branch and why: the config it
 started with, each map entry tried and whether it matched, the winner, every link of the chain,
-each retarget and rewritten-parent check with its evidence, the counts, the verdict and the exit
-code, and the full traceback of anything unexpected. Each line is flushed as it is written, and
+each retarget and rewritten-parent check with its evidence, whether the fetch was made, failed or
+reused (``fetch <remote>: ok``, ``… failed: …``, ``… reused from checkpoint run …``), the
+checkpoint record written or removed, the counts, the verdict and the exit code, and the full
+traceback of anything unexpected. Each line is flushed as it is written, and
 carries the run's id. The log is ``~/.copilot/zethus/logs/base-freshness.log`` unless ``--log`` or
 ``$ZETHUS_BASE_LOG`` names another; ``off`` turns it off. It holds branch names and commit ids,
 nothing personal.
@@ -118,13 +133,14 @@ import argparse
 import fnmatch
 import re
 import sys
+import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (RunLog, UsageError, cfg, find_repo_root, git, load_config, rel,  # noqa: E402
-                     run_log_path)
+from _common import (CHECKPOINT_MINUTES, RunLog, UsageError, cfg, find_repo_root, git,  # noqa: E402
+                     load_config, read_json, rel, run_log_path, worktree_file, write_json_atomic)
 
 STYLES = ("branch-per-change", "rebase", "pr-later")
 DEFAULT_STYLE = "branch-per-change"
@@ -133,6 +149,7 @@ DEFAULT_UPDATE = "merge"
 LOG_ENV = "ZETHUS_BASE_LOG"
 LOG_NAME = "base-freshness.log"
 MAX_CHAIN = 10          # links; a longer chain is a config mistake, not a branch model
+CHECKPOINT_NAME = "zethus/checkpoint-fetch.json"   # under the worktree's git dir: never committed
 _GLOB_RE = re.compile(r"\[[^\]]*\]|[*?]")
 
 
@@ -409,8 +426,11 @@ def _merged_into(repo: Path, ref: str, into: str) -> bool:
 
 
 def choose_base(repo: Path, remote: str, config: dict, branch: str, *, online: bool,
-                log=_quiet) -> BaseChoice:
-    """The base for ``branch``: the map, then the default, then up the chain past merged parents."""
+                log=_quiet, answers: dict | None = None) -> BaseChoice:
+    """The base for ``branch``: the map, then the default, then up the chain past merged parents.
+
+    ``answers`` maps a parent to whether the remote still has it. A parent found there is not asked
+    again (a checkpoint's answers, reused by ``--reuse-fetch``), and each parent asked is added."""
     configured = cfg(config, "branchModel.base")
     default = resolve_base(repo, remote, configured)
     bases = bases_map(config)
@@ -430,7 +450,14 @@ def choose_base(repo: Path, remote: str, config: dict, branch: str, *, online: b
         here = _ref_exists(repo, ref)
         gone = None if here else True
         if here and online:
-            present = _on_remote(repo, remote, parent, log)
+            if answers is not None and parent in answers:
+                present = answers[parent]
+                log(f"  retarget: ls-remote {remote} {parent} not asked again: the checkpoint "
+                    f"found it {'present' if present else 'gone' if present is False else 'unknown'}")
+            else:
+                present = _on_remote(repo, remote, parent, log)
+                if answers is not None:
+                    answers[parent] = present
             gone = None if present is None else not present
         if gone:
             if here:
@@ -471,7 +498,8 @@ def current_branch(repo: Path) -> str:
 
 
 def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None = None,
-          max_behind: int | None = None, online: bool = False, log=_quiet) -> Freshness:
+          max_behind: int | None = None, online: bool = False, log=_quiet,
+          answers: dict | None = None) -> Freshness:
     """Measure freshness against the branch's base. Doesn't fetch; ``main`` does that."""
     if _git_out(repo, "rev-parse", "--git-dir") is None:
         raise UsageError("not a git repository (or git is not installed)")
@@ -488,7 +516,7 @@ def check(repo: Path, config: dict, *, remote: str = "origin", base: str | None 
         choice = BaseChoice(branch, base, "--base", [Link(branch, base, "--base")], base)
         log(f"  chosen: {branch or 'HEAD'} -> {base} because --base (the map and chain not used)")
     else:
-        choice = choose_base(repo, remote, config, branch, online=online, log=log)
+        choice = choose_base(repo, remote, config, branch, online=online, log=log, answers=answers)
     ref = f"{remote}/{choice.base}"
     counts = _git_out(repo, "rev-list", "--left-right", "--count", f"HEAD...{ref}")
     if counts is None:
@@ -756,6 +784,55 @@ def base_for_report(choice: BaseChoice, remote: str, fetched: bool,
     return lines
 
 
+def forget_checkpoint(path: Path | None, log=_quiet) -> None:
+    """A checkpoint run starts by deleting the last checkpoint's file, so the file is always the
+    latest checkpoint's, or absent: a lookup can never reuse an older checkpoint's fetch."""
+    if path is not None and path.exists():
+        try:
+            path.unlink()
+            log("  checkpoint: the last checkpoint's fetch record removed")
+        except OSError as exc:
+            log(f"  checkpoint: could not remove the last fetch record ({exc.strerror or exc})")
+
+
+def remember_checkpoint(path: Path | None, repo: Path, remote: str, f: Freshness, answers: dict,
+                        run_id: str, log=_quiet) -> None:
+    """After a checkpoint's fetch succeeded: what a lookup that follows it may reuse."""
+    record = {"version": 1, "runId": run_id, "time": time.time(), "remote": remote,
+              "branch": current_branch(repo), "head": _git_out(repo, "rev-parse", "HEAD") or "",
+              "base": f.base, "ref": f.ref, "refSha": _git_out(repo, "rev-parse", f.ref) or "",
+              "mergeBase": f.merge_base, "parents": answers}
+    if write_json_atomic(path, record):
+        log(f"  checkpoint: fetch recorded for lookups that follow it ({f.ref} at "
+            f"{record['refSha'][:12]}, {len(answers)} parent answer(s))")
+    else:
+        log("  checkpoint: fetch record not written (no git directory, or not writable)")
+
+
+def reusable_checkpoint(path: Path | None, remote: str) -> tuple[dict | None, str]:
+    """``(record, "")`` when a lookup may reuse the checkpoint's fetch, else ``(None, why not)``.
+
+    The record must name the same remote and be at most ``CHECKPOINT_MINUTES`` old."""
+    record = read_json(path)
+    if record is None or record.get("version") != 1:
+        return None, "no checkpoint fetch recorded in this worktree"
+    if record.get("remote") != remote:
+        return None, f"the checkpoint fetched {record.get('remote')!r}, not {remote!r}"
+    try:
+        age = time.time() - float(record.get("time"))
+    except (TypeError, ValueError):
+        return None, "the checkpoint record has no readable time"
+    if not 0 <= age <= CHECKPOINT_MINUTES * 60:
+        return None, f"the checkpoint's fetch is older than {CHECKPOINT_MINUTES} min"
+    record["age"] = age
+    return record, ""
+
+
+def reuse_line(record: dict) -> str:
+    return (f"  fetch    reused from this checkpoint's run {record.get('runId', '?')}, "
+            f"{record['age'] / 60:.0f} min ago (--reuse-fetch): no fetch made here")
+
+
 def _fetch_failure(proc) -> str:
     if proc is None:
         return "git not found"
@@ -782,6 +859,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base-for", metavar="BRANCH",
                    help="print the base a branch of this name gets, and its chain, and exit 0: "
                         "what to cut it from and what its PR targets; never gates")
+    p.add_argument("--reuse-fetch", action="store_true",
+                   help="with --merge-base-only or --base-for, in a step that follows a checkpoint: "
+                        f"use that checkpoint's fetch, if it is at most {CHECKPOINT_MINUTES} min old, "
+                        "instead of fetching again; otherwise fetch as usual")
     p.add_argument("--as-is", action="store_true",
                    help="the person said to work on the branch as it stands: say in one line how "
                         "many commits behind it is, and exit 0 (no update, no gate)")
@@ -803,18 +884,38 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run(args, log: RunLog) -> int:
     fetched = not args.no_fetch
-    gated = not (args.merge_base_only or args.base_for or args.as_is)
+    lookup = bool(args.merge_base_only or args.base_for)
+    gated = not (lookup or args.as_is)
+    checkpoint = not lookup              # the gating form or --as-is: Stage 0 and pre-push
     mode = ("--base-for" if args.base_for else "--merge-base-only" if args.merge_base_only
             else "--as-is" if args.as_is else "gate")
     log.start("base-freshness", Path(args.repo) if args.repo else None, mode=mode,
               remote=args.remote, fetch=fetched, base=args.base or "-",
+              reuse="asked" if args.reuse_fetch else "no",
               **{"max-behind": args.max_behind if args.max_behind is not None else "-"})
+    reused: dict | None = None
+    answers: dict | None = {} if checkpoint else None
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, path = load_config(repo, args.config)
         log(f"  config: {rel(path, repo) if path else 'none (repository evidence only)'}")
         branch_model(config)                        # a bad config is a usage error, fetch or not
-        if fetched:
+        if args.reuse_fetch and checkpoint:
+            raise UsageError("--reuse-fetch is for a lookup that follows a checkpoint "
+                             "(--merge-base-only or --base-for). A checkpoint always fetches its "
+                             "own base (docs/base-freshness-cadence.md, amendment of 2026-12-30).")
+        record_path = worktree_file(repo, CHECKPOINT_NAME)
+        if checkpoint:
+            forget_checkpoint(record_path, log)
+        if fetched and args.reuse_fetch:
+            reused, why = reusable_checkpoint(record_path, args.remote)
+            if reused:
+                answers = dict(reused.get("parents") or {})
+                log(f"  fetch {args.remote}: reused from checkpoint run {reused.get('runId', '?')} "
+                    f"({reused['age']:.0f}s old)")
+            else:
+                log(f"  fetch {args.remote}: not reused ({why}); fetching")
+        if fetched and not reused:
             with log.step("fetch"):
                 proc = git(repo, "fetch", "--quiet", args.remote)
             if proc is None or proc.returncode != 0:
@@ -839,18 +940,25 @@ def _run(args, log: RunLog) -> int:
                                     [Link(args.base_for, args.base, "--base")], args.base)
             else:
                 choice = choose_base(repo, args.remote, config, args.base_for, online=fetched,
-                                     log=log)
+                                     log=log, answers=answers)
             print("\n".join(base_for_report(choice, args.remote, fetched,
                                             update_for(config, args.base_for, log))))
+            if reused:
+                print(reuse_line(reused))
             return 0
         result = check(repo, config, remote=args.remote, base=args.base,
-                       max_behind=args.max_behind, online=fetched, log=log)
+                       max_behind=args.max_behind, online=fetched, log=log, answers=answers)
+        if checkpoint and fetched:
+            remember_checkpoint(record_path, repo, args.remote, result, answers or {}, log.run_id,
+                                log)
     except UsageError as exc:
         log(f"  usage error: {exc}")
         print(f"base-freshness: {exc}", file=sys.stderr)
         return 2
     if args.merge_base_only:
         print("\n".join(merge_base_report(result, fetched=fetched)))
+        if reused:
+            print(reuse_line(reused))
         return 0
     verdict = ("AS IS" if args.as_is and result.stale else "STALE" if result.stale else "FRESH")
     log(f"  verdict: {verdict} ({result.behind} behind {result.ref}, allowed {result.max_behind})"

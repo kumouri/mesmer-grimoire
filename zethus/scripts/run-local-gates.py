@@ -42,11 +42,23 @@ Rules it keeps, because each one is a way a local run lies:
   ``spec.dir``. A waiver found in a local spec is honoured and marked local, since no reviewer can
   open that spec, so the PR body states the ruling in full.
 
+**One gate list per checkpoint.** :func:`resolve_gates` is the one resolver, here and in
+``baseline-gates survey`` and ``gate-remediation-check``. A list from config is read from the config
+every run. A discovered list is reused while nothing discovery reads has changed (its key: those
+files' contents or presence, the config's bytes, this script, the interpreter and the OS), from
+memory within a run and from ``zethus/gate-list.json`` in the worktree's git directory for up to 60
+minutes. ``$ZETHUS_GATE_LIST_REUSE=off`` discovers every time. Only the list is reused, never a
+result: every gate still runs (``docs/check-cost.md`` §5.2).
+
 **The run log.** ``~/.copilot/zethus/logs/run-local-gates.log`` unless ``--log`` or
 ``$ZETHUS_RUN_LOCAL_GATES_LOG`` names another (``off`` turns it off): the common start line, the
-config source, the gate signature (:func:`gate_signature`, so a repeat on the same commit and gates
-can be counted), each gate's status, seconds, exit and command (a path outside the repo shown as
-``…/<name>``), the waivers applied, the verdict and ``exit <code> in <seconds>s``.
+config source, how the list was resolved (from config, discovered, or reused, and why a stored one
+wasn't), the gate signature (:func:`gate_signature`, so a repeat on the same commit and gates can be
+counted), the run's ``inputs:`` line, then each gate's status, seconds, exit, **input
+fingerprint** (``input=``, from ``_gate_inputs.py``: the tree, untracked files, config, command and
+toolchain, so a repeat on the same input can be counted; ``docs/check-cost.md`` §5.3) and command
+(a path outside the repo shown as ``…/<name>``), the waivers applied, the verdict and
+``exit <code> in <seconds>s``.
 
 Exit codes: 0 every gate ran and passed (or the ``--only`` selection did) · 1 a gate failed ·
 2 usage error or no gates found · 3 nothing failed but some gates did not run · 4 every failure
@@ -55,6 +67,7 @@ is a gate the approved plan lets stay red, and everything else passed.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -68,13 +81,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config,  # noqa: E402
-                     logged, rel, run_log_path, scrubbed, shown_argv)
+from _common import (CHECKPOINT_MINUTES, RunLog, UsageError, cfg, docs_root,  # noqa: E402
+                     find_repo_root, git, load_config, logged, read_json, rel, run_log_path,
+                     scrubbed, shown_argv, worktree_file, write_json_atomic)
+from _gate_inputs import RunInputs, config_part, digest  # noqa: E402
 from _gate_rulings import active_rulings  # noqa: E402
 
 TAIL_LINES = 40
 LOG_ENV = "ZETHUS_RUN_LOCAL_GATES_LOG"
 LOG_NAME = "run-local-gates.log"
+LIST_NAME = "zethus/gate-list.json"       # under the worktree's git dir: never committed
+REUSE_ENV = "ZETHUS_GATE_LIST_REUSE"     # "off": resolve the list every time
 
 
 @dataclass
@@ -237,6 +254,127 @@ def discover(repo: Path) -> tuple[list[Gate], list[str]]:
     return gates, evidence
 
 
+# Every file discover() reads, and every one it only tests for (docs/check-cost.md, F35). A file
+# it reads is keyed by its content, one it tests for by whether it is a file, so the key matches
+# exactly when discover() would give the same list.
+DISCOVERY_READS = ("package.json", "Makefile", "pyproject.toml", "setup.cfg", "tox.ini")
+DISCOVERY_TESTS = ("pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "setup.py", "ruff.toml",
+                   ".ruff.toml", "pytest.ini", "conftest.py", "gradlew", "gradlew.cmd",
+                   "gradlew.bat", "mvnw", "mvnw.cmd", "mvnw.bat", "pom.xml", "go.mod",
+                   "Cargo.toml")
+_SCRIPT_HASH = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
+_RESOLVED: dict[tuple[str, str], tuple[list[dict], str]] = {}    # this process's discovered lists
+
+
+@dataclass
+class Resolved:
+    """A resolved gate list: ``how`` is ``config``, ``discovered`` or ``reused``."""
+    gates: list[Gate]
+    source: str
+    how: str
+
+
+def _where(repo: Path) -> str:
+    """This process's memo key for a checkout: its absolute path, without a slow resolve."""
+    return os.path.normcase(os.path.abspath(repo))
+
+
+def discovery_key(repo: Path, config_path: Path | None) -> tuple[str, dict]:
+    """The key of a discovered list, and its parts, so a miss can name what changed (§5.2)."""
+    parts: dict = {}
+    files: set[str] = set()              # the root's files, from one directory listing
+    try:
+        with os.scandir(repo) as entries:
+            files = {e.name for e in entries if e.is_file()}
+    except OSError:
+        pass
+    norm = {os.path.normcase(n): n for n in files}       # Windows matches names case-blind
+    for name in DISCOVERY_READS:
+        try:
+            parts[name] = (hashlib.sha256((repo / name).read_bytes()).hexdigest()[:16]
+                           if os.path.normcase(name) in norm else None)
+        except OSError:
+            parts[name] = "unreadable"
+    for name in DISCOVERY_TESTS:
+        parts[name] = os.path.normcase(name) in norm
+    parts["*.sln/*.csproj"] = sorted(n for n in files
+                                     if fnmatch.fnmatch(n, "*.sln") or fnmatch.fnmatch(n, "*.csproj"))
+    tests_dir = repo / "tests"
+    parts["tests/test*.py"] = tests_dir.is_dir() and any(tests_dir.rglob("test*.py"))
+    parts["config"] = config_part(config_path)
+    parts["run-local-gates.py"] = _SCRIPT_HASH
+    parts["interpreter"] = sys.executable or "python"
+    parts["os"] = os.name
+    return digest(parts, length=16), parts
+
+
+def _gate_rows(gates: list[Gate]) -> list[dict]:
+    return [{"name": g.name, "argv": g.argv, "source": g.source, "expect_exit": g.expect_exit,
+             "manual": g.manual} for g in gates]
+
+
+def _gates_of(rows: list[dict]) -> list[Gate]:
+    """Fresh Gate objects (a run fills in their results, so a stored list is never shared)."""
+    return [Gate(r["name"], list(r["argv"]), r["source"], expect_exit=int(r.get("expect_exit", 0)),
+                 manual=r.get("manual")) for r in rows]
+
+
+def resolve_gates(repo: Path, config: dict, config_path: Path | None, log=None,
+                  run_id: str = "-") -> Resolved:
+    """The gate list, config first and discovery second: the one resolver for ``run-local-gates``,
+    ``baseline-gates survey`` and ``gate-remediation-check`` (``docs/check-cost.md`` §5.2).
+
+    A list from config is the config, read on every run, so it is never stored. A discovered list
+    is reused while :func:`discovery_key` matches: within this process from memory, and across
+    runs from ``zethus/gate-list.json`` under the worktree's git directory for at most
+    ``CHECKPOINT_MINUTES``. ``$ZETHUS_GATE_LIST_REUSE=off`` discovers every time. Which gates run,
+    and their verdicts, are the same either way."""
+    log = (lambda _msg: None) if log is None else log
+    gates = gates_from_config(config)
+    if gates:
+        source = rel(config_path, repo) if config_path else "config"
+        log(f"  gates: list from config {source}")
+        return Resolved(gates, source, "config")
+    off = os.environ.get(REUSE_ENV, "").strip().lower() == "off"
+    key, parts = discovery_key(repo, config_path)
+    why = "reuse off" if off else "no stored list"
+    path = None if off else worktree_file(repo, LIST_NAME)
+    if not off:
+        memo = _RESOLVED.get((_where(repo), key))
+        if memo:
+            log(f"  gates: list reused from this run's own resolution (key {key[:12]})")
+            return Resolved(_gates_of(memo[0]), memo[1], "reused")
+        entry = read_json(path)
+        if entry and entry.get("version") == 1:
+            age = time.time() - float(entry.get("time", 0))
+            if entry.get("key") != key:
+                old = entry.get("parts") or {}
+                changed = sorted(k for k in set(old) | set(parts) if old.get(k) != parts.get(k))
+                why = "key changed: " + (", ".join(changed) or "unknown part")
+            elif not 0 <= age <= CHECKPOINT_MINUTES * 60:
+                why = f"older than {CHECKPOINT_MINUTES} min"
+            else:
+                try:
+                    stored = _gates_of(entry["gates"])
+                except (KeyError, TypeError, ValueError):
+                    stored, why = None, "stored list unreadable"
+                if stored is not None:
+                    _RESOLVED[(_where(repo), key)] = (
+                        entry["gates"], entry.get("source", ""))
+                    log(f"  gates: list reused from run {entry.get('runId', '?')} ({age:.0f}s old, "
+                        f"key {key[:12]})")
+                    return Resolved(stored, entry.get("source", ""), "reused")
+    gates, evidence = discover(repo)
+    source = "auto-discovered from " + (", ".join(evidence) or "nothing")
+    if not off:
+        rows = _gate_rows(gates)
+        _RESOLVED[(_where(repo), key)] = (rows, source)
+        write_json_atomic(path, {"version": 1, "key": key, "parts": parts, "runId": run_id,
+                                 "time": time.time(), "source": source, "gates": rows})
+    log(f"  gates: list discovered (key {key[:12]}; {why})")
+    return Resolved(gates, source, "discovered")
+
+
 # --------------------------------------------------------------------------- running
 
 
@@ -326,11 +464,24 @@ def gate_signature(gates: list[Gate], timeout: float | None) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def log_gate(log, gate: Gate, repo: Path) -> None:
+def log_gate(log, gate: Gate, repo: Path, input_id: str = "-") -> None:
+    """``  gate <name>: <status> in <s> exit <code> input=<fingerprint> `<command>` (<note>)``."""
     secs = f"{gate.seconds:.3f}s" if gate.seconds is not None else "-"
     code = gate.returncode if gate.returncode is not None else "-"
-    log(f"  gate {gate.name}: {gate.status} in {secs} exit {code} `{shown_argv(gate.argv, repo)}`"
-        + (f" ({gate.note})" if gate.note else ""))
+    log(f"  gate {gate.name}: {gate.status} in {secs} exit {code} input={input_id} "
+        f"`{shown_argv(gate.argv, repo)}`" + (f" ({gate.note})" if gate.note else ""))
+
+
+def fingerprints(gates: list[Gate], repo: Path, config_path: Path | None,
+                 timeout: float | None, log) -> list[str]:
+    """Each gate's input fingerprint, taken before any gate runs, and the run's ``inputs:`` line
+    (``docs/check-cost.md`` §5.3). Logged only: no verdict reads it, so with the log off nothing
+    is read."""
+    if not getattr(log, "enabled", True):
+        return ["-"] * len(gates)
+    inputs = RunInputs.read(repo, config_path)
+    log("  " + inputs.line())
+    return [inputs.fingerprint(g, timeout, resolve(g.argv[0], repo)) for g in gates]
 
 
 def tree_state(repo: Path) -> str:
@@ -453,13 +604,9 @@ def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, config_path = load_config(repo, args.config)
-        gates = gates_from_config(config)
-        if gates:
-            source = rel(config_path, repo)
-        else:
-            gates, evidence = discover(repo)
-            source = "auto-discovered from " + (", ".join(evidence) or "nothing")
         log(f"  config: {rel(config_path, repo) if config_path else 'none (repository evidence only)'}")
+        resolved = resolve_gates(repo, config, config_path, log, log.run_id)
+        gates, source = resolved.gates, resolved.source
         log(f"  gates from: {source}: {', '.join(g.name for g in gates) or 'none'}")
         if not gates:
             log("  verdict: no gates found")
@@ -479,9 +626,10 @@ def _main(args, log: RunLog) -> int:
             for g in gates:
                 print(f"{g.name}\t{g.display}\t({g.source})")
             return 0
-        for g in gates:
+        inputs = fingerprints(gates, repo, config_path, args.timeout, log)
+        for g, input_id in zip(gates, inputs):
             run_gate(g, repo, args.timeout)
-            log_gate(log, g, repo)
+            log_gate(log, g, repo, input_id)
         with log.step("capture candidate"):
             _record_capture_candidates(repo, gates)
         where = docs_root(repo, args.config)

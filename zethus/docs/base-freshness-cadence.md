@@ -323,7 +323,7 @@ rebase with its walls wherever a branch's setting says `"rebase"`. Rebase stays 
 | Status | Accepted |
 | Deciders | Ceryce Armstrong |
 | Source | Ceryce's ruling on a measurement of gate overlap, 2026-12-30 ([check-cost, question 6](check-cost.md#decisions)) |
-| Enforced where | `--reuse-fetch`, the checkpoint file and `CHECKPOINT_MINUTES` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py); the two lookups in [zethus-pr-description](../skills/zethus-pr-description/SKILL.md#step-1-diff-against-the-right-base); `tests/test_zethus_gate_overlap.py` |
+| Enforced where | `--reuse-fetch`, `forget_checkpoint`, `remember_checkpoint` and `reusable_checkpoint` in [`../scripts/base-freshness.py`](../scripts/base-freshness.py), and `CHECKPOINT_MINUTES` in [`../scripts/_common.py`](../scripts/_common.py); the two lookups in [zethus-pr-description](../skills/zethus-pr-description/SKILL.md#step-1-diff-against-the-right-base); `tests/test_zethus_gate_overlap.py` |
 
 **What was wrong.** A measurement found lookup-only runs (`--merge-base-only`, `--base-for`)
 fetching on their own: 24 successful and 5 failed in 30 days on one install. Each lookup fetched

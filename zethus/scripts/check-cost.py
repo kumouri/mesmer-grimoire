@@ -44,6 +44,14 @@ by fixed lists. Where a host's result doesn't say whether a call landed, that co
 ``unknown``, or ``≥n``, never a bare zero. The table sums the files by ``--body-file`` or not, and
 ``--json`` gives each file's counts; no file name is printed.
 
+**Gate overlap** (``docs/check-cost.md`` §5, *How to re-measure* step 6), three more lines:
+``base-freshness`` fetches made, failed and reused, split by checkpoint runs (the gating form,
+``--as-is``) and lookups (``--merge-base-only``, ``--base-for``); gate-list resolutions from
+config, discovered and reused, across ``run-local-gates``, ``baseline-gates`` and
+``gate-remediation-check``; and gate executions by input fingerprint (``input=``): how many repeat
+an earlier execution's input, how many repeat one that passed, and their minutes. A gate line from
+before Phase 5 has no fingerprint, so it is counted apart and never matched.
+
 **Where it reads.** ``--logs`` (default ``~/.copilot/zethus/logs``): each script's own log, and
 ``identity.log`` for ``new-adr`` and ``new-spec`` lines written before they had their own. It
 prints counts only; no line's text leaves the logs.
@@ -92,6 +100,10 @@ KV_RE = re.compile(r"\b([\w-]+)=(\S+)")
 TREE_RE = re.compile(r"^\s+tree: clean .* at (\S+) on ")
 GATE_CMD_RE = re.compile(r"^\s+gate (.+?): run `(.*)` \(")
 SIGNATURE_RE = re.compile(r"^\s+gates: signature (\w+)")
+GATE_RESULT_RE = re.compile(r"^\s+gate (.+?): (PASS|FAIL|SKIP|MANUAL) in (\S+) exit \S+"
+                            r"(?: input=(\S+))?")
+LIST_RE = re.compile(r"^\s+gates: list (from config|discovered|reused)")
+CHECKPOINT_MODES = ("gate", "--as-is")
 
 # (check, log file, catch rule). Order is Table A's.
 SCRIPTS = [
@@ -453,6 +465,83 @@ def hook_rows(logs: Path, since: str | None) -> list[Row]:
     return [stop, approval]
 
 
+def overlap(logs: Path, since: str | None) -> dict:
+    """Phase 5's three counts: fetches by mode, gate-list resolutions, gate runs by input."""
+    fetches = {"checkpoint": {"made": 0, "failed": 0}, "lookup": {"made": 0, "failed": 0},
+               "reused": 0}
+    runs, _ = read_runs(logs / "base-freshness.log", since)
+    for run in runs.values():
+        start = next((START_RE.match(m) for m in run.msgs if START_RE.match(m)), None)
+        mode = dict(KV_RE.findall(start.group(2))).get("mode", "gate") if start else "gate"
+        kind = "checkpoint" if mode in CHECKPOINT_MODES else "lookup"
+        for m in run.msgs:
+            stripped = m.strip()
+            if not stripped.startswith("fetch "):
+                continue
+            if ": reused from checkpoint run" in stripped:
+                fetches["reused"] += 1
+            elif stripped.endswith(": ok"):
+                fetches[kind]["made"] += 1
+            elif " failed: " in stripped:
+                fetches[kind]["made"] += 1
+                fetches[kind]["failed"] += 1
+    lists = {"from config": 0, "discovered": 0, "reused": 0}
+    executions: list[tuple[str, str, str, float]] = []      # (stamp, input, status, seconds)
+    unprinted = 0
+    for name in ("run-local-gates.log", "baseline-gates.log", "gate-remediation-check.log"):
+        path = logs / name
+        if not path.is_file():
+            continue
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = LINE_RE.match(line.rstrip("\n"))
+                if not m or (since and m.group(1)[:10] < since):
+                    continue
+                msg = m.group(3)
+                hit = LIST_RE.match(msg)
+                if hit:
+                    lists[hit.group(1)] += 1
+                    continue
+                gate = GATE_RESULT_RE.match(msg)
+                if not gate:
+                    continue
+                if not gate.group(4) or gate.group(4) == "-":
+                    unprinted += 1
+                    continue
+                secs = gate.group(3)
+                executions.append((m.group(1), gate.group(4), gate.group(2),
+                                   float(secs[:-1]) if secs.endswith("s") else 0.0))
+    seen: dict[str, bool] = {}            # input -> it has passed before
+    same = {"with": len(executions), "without": unprinted, "repeats": 0, "after_pass": 0,
+            "repeat_min": 0.0, "after_pass_min": 0.0}
+    for _stamp, key, status, secs in sorted(executions):
+        if key in seen:
+            same["repeats"] += 1
+            same["repeat_min"] += secs / 60
+            if seen[key]:
+                same["after_pass"] += 1
+                same["after_pass_min"] += secs / 60
+        seen[key] = seen.get(key, False) or status == "PASS"
+    return {"fetches": fetches, "lists": lists, "same_input": same}
+
+
+def render_overlap(o: dict) -> list[str]:
+    f, lists, s = o["fetches"], o["lists"], o["same_input"]
+    return [
+        "Gate overlap (Phase 5):",
+        f"- fetches: checkpoint runs made {_num(f['checkpoint']['made'])} "
+        f"({_num(f['checkpoint']['failed'])} failed); lookups made {_num(f['lookup']['made'])} "
+        f"({_num(f['lookup']['failed'])} failed); {_num(f['reused'])} lookup(s) reused a "
+        "checkpoint's fetch.",
+        f"- gate lists: {_num(lists['from config'])} from config, {_num(lists['discovered'])} "
+        f"discovered, {_num(lists['reused'])} reused.",
+        f"- same input: {_num(s['with'])} gate execution(s) with a fingerprint "
+        f"({_num(s['without'])} without, not matched); {_num(s['repeats'])} repeat an earlier "
+        f"one's input ({s['repeat_min']:.3f} min), {_num(s['after_pass'])} of them after it passed "
+        f"({s['after_pass_min']:.3f} min).",
+    ]
+
+
 def measure(logs: Path, since: str | None = None) -> tuple[list[Row], dict]:
     rows = [script_row(name, logs / log, since, catch) for name, log, catch in SCRIPTS]
     extra: dict = {}
@@ -467,6 +556,7 @@ def measure(logs: Path, since: str | None = None) -> tuple[list[Row], dict]:
     for name, log in LATER:
         rows.append(script_row(name, logs / log, since,
                                lambda msgs, code: code == "1"))
+    extra["overlap"] = overlap(logs, since)
     return rows, extra
 
 
@@ -517,6 +607,8 @@ def render(rows: list[Row], extra: dict, since: str | None) -> str:
                if problems else "") + "."]
     if "adr-edits" in extra:
         out += [""] + render_adr_edits(extra["adr-edits"])
+    if "overlap" in extra:
+        out += [""] + render_overlap(extra["overlap"])
     out += ["", "~ marks whole-second stamps (lines from before Phase 0); unavailable means the log "
                 "holds no duration for it, never zero."]
     return "\n".join(out)

@@ -512,8 +512,9 @@ of `baseline-gates.py` and `run-local-gates.py`, from the same module. Phase 3 i
 (F34), so Phase 5 writes the module, and Phase 3 builds its key from it. The two can't drift.
 
 **What it costs.** Two git calls for the tree (`rev-parse`, `diff`), one for the untracked files,
-one `stat` per gate. That is tens of milliseconds against gates that take seconds to minutes.
-`--list` computes none of it, since it runs no gate.
+one `stat` per gate. That is about a tenth of a second on Windows (measured in
+[As built](#as-built)), against gates that take seconds to minutes. `--list` computes none of
+it, since it runs no gate.
 
 **What it changes.** No gate decision: the fingerprint is written to logs and the record only, and
 nothing reads it to decide anything. `check-cost.py` reads it to count gate executions on the
@@ -527,7 +528,7 @@ discovery, as today. `run-local-gates` (run and `--list`), `baseline-gates surve
 `gate-remediation-check` all call it, rather than each resolving the list itself (F32).
 
 **A list from config is not stored.** It is the config, which every script reads anyway, so there
-is nothing to save, and a config edit is seen at once. The log says `gates: from config`.
+is nothing to save, and a config edit is seen at once. The log says `gates: list from config`.
 
 **A discovered list is reused while nothing it reads has changed.** Within one invocation it is
 kept in memory. Across invocations it is stored in `<git dir>/zethus/gate-list.json` under the worktree's
@@ -536,9 +537,8 @@ key matches and it is at most **60 minutes** old, the same bound as a checkpoint
 ([5.1](#51-a-lookup-at-a-checkpoint-reuses-that-checkpoints-fetch)). The ruling allows reuse within
 one invocation or checkpoint, and a checkpoint lasts about that long. The key is a hash of:
 
-- every file discovery reads or tests for (F35), by size and modification time to the
-  nanosecond, which is the test git uses to tell that a file changed, and a missing file as
-  missing;
+- every file discovery reads or tests for (F35): a file it reads by its content, a file it only
+  tests for by whether it is there;
 - the names of the root's `*.sln` and `*.csproj` files, and whether `tests/` holds a `test*.py`;
 - the config file's bytes, or `none`. Adding `gates.steps` sends the list to config anyway, but a
   config change of any kind is a miss, so a newly required gate is never left out;
@@ -548,8 +548,8 @@ one invocation or checkpoint, and a checkpoint lasts about that long. The key is
 A miss discovers again, replaces the entry, and logs which part differed. A hit logs
 `gates: list reused from run <id> (<n>s old)`. `ZETHUS_GATE_LIST_REUSE=off` turns the reuse off.
 
-**What it buys, honestly.** Discovery costs milliseconds, and checking the key costs about as
-much, since it stats the same files. The gain is one list per checkpoint: the remediation check,
+**What it buys, honestly.** Discovery costs milliseconds, and checking the key costs nearly as
+much, since it reads the same files. The gain is one list per checkpoint: the remediation check,
 the listing and the run see the same gates by construction, and the log can count each reuse.
 *As built* records the measured cost of a resolve and of a reuse.
 
@@ -618,7 +618,7 @@ merge them in first (F25).
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
 | 4, in review (PR #109) | `new-adr --body-file`, `--source`, `--enforced-where` and `--supersedes`, with validation before any write and no half-written file (§4); the write-adr skill's steps 2 to 7 become one composed body and one call (question 5). Built straight after Phase 0, before Phases 1 to 3, and not gated on the re-measure | An ADR, and a superseding one, is written whole in one call; no ADR file is edited afterwards | Phase 0 pushed | The tests in [Test plan](#test-plan); the re-measure's ADR rows |
-| 5 | Gate overlap (§5, question 6), in this order: the input fingerprint on every gate line and in the survey record, from the shared `_gate_inputs.py` (5.3); one gate resolver, its discovered list reused while its key matches (5.2); `--reuse-fetch` and the checkpoint file in `base-freshness`, and the PR-description skill's two lookups passing it (5.1); `check-cost.py`'s counts of all three; the amendment to `base-freshness-cadence.md`. Stacked on Phase 1's PR | A follow-up lookup at a checkpoint makes no fetch. A repeat resolution of a discovered list is a reuse. No verdict, exit code or gate changes | Phase 1 pushed | The tests in [Test plan](#test-plan); `check-cost.py` over fixture logs |
+| 5, in review | Gate overlap (§5, question 6), in this order: the input fingerprint on every gate line and in the survey record, from the shared `_gate_inputs.py` (5.3); one gate resolver, its discovered list reused while its key matches (5.2); `--reuse-fetch` and the checkpoint file in `base-freshness`, and the PR-description skill's two lookups passing it (5.1); `check-cost.py`'s counts of all three; the amendment to `base-freshness-cadence.md`. Stacked on Phase 1's PR | A follow-up lookup at a checkpoint makes no fetch. A repeat resolution of a discovered list is a reuse. No verdict, exit code or gate changes | Phase 1 pushed | The tests in [Test plan](#test-plan); `check-cost.py` over fixture logs |
 
 When a phase is pushed, mark it `in review (PR #n)` here, and `merged (PR #n)` once its PR merges.
 
@@ -812,6 +812,56 @@ report folder that doesn't exist. The log's start line holds the mode only, not 
 head and branch of Phase 0's common start line, because a branch name is free text and the log is
 fixed vocabulary. *Time by stage* is Phase 2, as the [Phases](#phases) table orders it, and is not
 in this PR.
+
+**Phase 5** (gate overlap, question 6; stacked on Phase 1's PR), in the design's order:
+
+- **The fingerprint (5.3).** `_gate_inputs.py` holds the parts and `RunInputs`, which reads the
+  tree, untracked and config parts once per run. Its three git calls run at the same time.
+  `run-local-gates` logs one `inputs:` line, then `input=<12>` on every gate line, between the
+  exit code and the command. `baseline-gates survey` does the same on each gate's result line, and
+  its record gains `inputs` and each gate's `input`. A survey and a gate run on the same clean
+  tree give the same fingerprints, which a test checks. With its log off, `run-local-gates`
+  reads none of it.
+- **The gate list (5.2).** `resolve_gates()` returns the list, its source and how it was got
+  (`config`, `discovered`, `reused`). `run-local-gates`, `baseline-gates survey` and
+  `gate-remediation-check`'s `gate_names` call it, each with its own log, and each logs
+  `gates: list …`. A discovered list is kept in memory for the process, and in
+  `<git dir>/zethus/gate-list.json` with its key, its parts, the run id and the time. A miss
+  names the parts that changed, such as `key changed: package.json`. Reused lists are new `Gate`
+  objects, so one run's results are never another's.
+- **The fetch (5.1).** `--reuse-fetch` and `CHECKPOINT_MINUTES` (60, in `_common.py`, shared with
+  the gate list). A checkpoint run deletes `<git dir>/zethus/checkpoint-fetch.json` first, before
+  its fetch, then writes it once its fetch has succeeded, with the parents' `ls-remote` answers
+  that `choose_base` collected. A flagged lookup that reuses it passes those answers back, so a
+  parent already asked about is not asked again. The `zethus-pr-description` skill's base lookup
+  and merge-base fallback pass `--reuse-fetch`, and no other skill does, which a test checks.
+- **`check-cost.py`** prints *Gate overlap (Phase 5)*: fetches made and failed, by checkpoint runs
+  and lookups, and lookups that reused; gate lists from config, discovered and reused; and gate
+  executions with and without a fingerprint, the repeats of an earlier input and of one that
+  passed, with their minutes. `--json` has the same counts under `overlap`.
+- **Version** 0.33.0, in `zethus/plugin.json` and the Copilot marketplace entry.
+
+**What it costs, measured 2026-12-30.** Median of 50 runs each, Idle priority, 4 threads, Python
+3.14 on Windows 10. The repo had a `package.json`, a `pyproject.toml` and 30 test files:
+
+| Step | Median ms |
+|---|---|
+| `discover()`, a fresh resolve | 2.59 |
+| The key alone | 1.11 |
+| A reuse from `gate-list.json` | 1.87 |
+| A reuse from memory | 1.46 |
+| `RunInputs.read` on this repo's worktree, with tracked changes | 121.8 |
+
+The first build checked the key more slowly than it discovered, at 5.4 ms against 2.4 ms. It
+stat-ed each file on its own and resolved the repo path, so it now lists the root once and
+skips the resolve. The fingerprint first cost 240 ms with its git calls run one after another.
+
+**Departures, each small.** A file discovery reads is keyed by its content, not by its size and
+modification time as the design said. A stat check can miss two writes of the same size in one
+timestamp tick, and a test suite makes exactly those writes. Reading five small files costs about
+what a stat of each would. The gate-list log line says `gates: list from config`, not `gates: from
+config`. `--reuse-fetch` with `--no-fetch` doesn't fetch, as `--no-fetch` says, and reports *NOT
+fetched*.
 
 ## Pre-existing gate failures
 
