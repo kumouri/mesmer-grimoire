@@ -29,12 +29,15 @@ or writes a spec or ADR asks this one resolver, so none of them can miss a spec 
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
+import hashlib
 import json
 import os
 import posixpath
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -91,30 +94,153 @@ def personal_config_candidates(repo: Path, explicit: str | None = None,
     return unique
 
 
+SESSION_ENV = "COPILOT_AGENT_SESSION_ID"   # what a shell command under the Copilot CLI sees
+
+
+def _id_hash(path: str) -> str:
+    """A 12-character hash of an absolute root, so a log can match runs without naming the path."""
+    text = os.path.normcase(os.path.normpath(path))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _read(path: str) -> str:
+    """A small file's text, or ``""``. ``os.open`` rather than ``open``: a third of the cost."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return ""
+    try:
+        return os.read(fd, 65536).decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+    finally:
+        os.close(fd)
+
+
+def run_identifiers(start: Path | None = None) -> dict[str, str]:
+    """The identifiers a repeat is found by: ``repo`` (the clone, shared by its worktrees) and
+    ``worktree``, each a hash of its resolved root; ``head`` (12 characters); ``branch``; and
+    ``session`` when the host gives one (``$COPILOT_AGENT_SESSION_ID``, first 12 characters).
+
+    Read from the files under ``.git`` rather than by running git, so a run log costs no process,
+    and with plain ``os.path`` rather than ``Path.resolve``, which costs milliseconds on Windows:
+    ``-`` where a value can't be read (not a repo, a ref format it doesn't know). Never raises.
+    """
+    ids = {"repo": "-", "worktree": "-", "head": "-", "branch": "-",
+           "session": os.environ.get(SESSION_ENV, "").strip()[:12] or "-"}
+    try:
+        here = os.path.abspath(str(start) if start is not None else os.getcwd())
+        top = here
+        while not os.path.exists(os.path.join(top, ".git")):
+            parent = os.path.dirname(top)
+            if parent == top:
+                return ids
+            top = parent
+        git_dir = os.path.join(top, ".git")
+        if os.path.isfile(git_dir):
+            line = _read(git_dir)
+            if not line.startswith("gitdir:"):
+                return ids
+            git_dir = os.path.normpath(os.path.join(top, line[len("gitdir:"):].strip()))
+        common = git_dir
+        pointer = _read(os.path.join(git_dir, "commondir"))
+        if pointer:
+            common = os.path.normpath(os.path.join(git_dir, pointer))
+        ids["worktree"] = _id_hash(top)
+        ids["repo"] = _id_hash(common)
+        head = _read(os.path.join(git_dir, "HEAD"))
+        if head.startswith("ref:"):
+            ref = head[4:].strip()
+            ids["branch"] = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+            sha = _read(os.path.join(common, ref)) or _read(os.path.join(git_dir, ref))
+            if not sha:
+                for row in _read(os.path.join(common, "packed-refs")).splitlines():
+                    parts = row.split(" ", 1)
+                    if len(parts) == 2 and parts[1] == ref:
+                        sha = parts[0]
+                        break
+            ids["head"] = sha[:12] or "-"
+        elif re.fullmatch(r"[0-9a-f]{40,64}", head):
+            ids["branch"], ids["head"] = "HEAD", head[:12]
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return ids
+
+
+def _field(value) -> str:
+    """One ``key=value`` value: no spaces, so a reader can split the line on them."""
+    text = str(value).strip() or "-"
+    return re.sub(r"\s+", "_", text)
+
+
 class RunLog:
-    """A line-buffered run log. Never raises: a log that can't be written must not cost a run."""
+    """A line-buffered run log. Never raises: a log that can't be written must not cost a run.
+
+    Every line is ``<time to the ms> [<run id>] <message>``; the run id is the start time, to the
+    millisecond, and the pid. A script's run reads ``<script>: start …`` (:meth:`start`), its
+    steps, then ``<script>: exit <code> in <seconds>s`` (:meth:`exit`), timed from when the log
+    opened. ``docs/check-cost.md`` §3 is the shape, and ``check-cost.py`` the reader.
+    """
 
     def __init__(self, path: Path | None):
+        self._t0 = time.perf_counter()
         self.path = path
-        self.run_id = f"{_dt.datetime.now().strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
+        now = _dt.datetime.now()
+        self.run_id = f"{now.strftime('%Y%m%dT%H%M%S')}.{now.microsecond // 1000:03d}-{os.getpid()}"
         self._fh = None
         self.error = ""
         if path is not None:
             try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                self._fh = open(path, "a", encoding="utf-8", buffering=1, newline="\n")
+                try:                       # the folder is there on every run but the first
+                    self._fh = open(path, "a", encoding="utf-8", buffering=1, newline="\n")
+                except FileNotFoundError:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    self._fh = open(path, "a", encoding="utf-8", buffering=1, newline="\n")
             except OSError as exc:
                 self.error = f"run log not written ({path.name}: {exc.strerror or exc})"
+
+    @property
+    def enabled(self) -> bool:
+        return self._fh is not None
 
     def __call__(self, message: str) -> None:
         if self._fh is None:
             return
-        stamp = _dt.datetime.now().isoformat(timespec="seconds")
+        stamp = _dt.datetime.now().isoformat(timespec="milliseconds")
         try:
             self._fh.write(f"{stamp} [{self.run_id}] {message}\n")
             self._fh.flush()
         except OSError:
             pass
+
+    def elapsed(self) -> float:
+        """Seconds since the log opened."""
+        return time.perf_counter() - self._t0
+
+    def start(self, script: str, where: Path | None = None, **fields) -> None:
+        """The common start line: ``<script>: start [mode=…] repo=… worktree=… head=… branch=…
+        session=…`` and then ``fields``. ``where`` is the repo (default: the working directory).
+        Nothing is read when the log is off, so an off log costs nothing."""
+        if self._fh is None:
+            return
+        mode = fields.pop("mode", None)
+        parts = [f"mode={_field(mode)}"] if mode is not None else []
+        parts += [f"{k}={_field(v)}" for k, v in run_identifiers(where).items()]
+        parts += [f"{k}={_field(v)}" for k, v in fields.items()]
+        self(f"{script}: start " + " ".join(parts))
+
+    def exit(self, script: str, code) -> None:
+        """``<script>: exit <code> in <seconds>s``, seconds to the millisecond."""
+        self(f"{script}: exit {code} in {self.elapsed():.3f}s")
+
+    @contextlib.contextmanager
+    def step(self, label: str):
+        """Time a step: logs ``  step <label>: <ms> ms`` when it ends, even by an exception."""
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            self(f"  step {label}: {(time.perf_counter() - t0) * 1000:.1f} ms")
 
     def close(self) -> None:
         if self._fh is not None:
@@ -134,6 +260,57 @@ def run_log_path(explicit: str | None, env_var: str, filename: str) -> Path | No
     if value:
         return Path(value).expanduser()
     return user_home() / "logs" / filename
+
+
+def logged(script: str, log: RunLog, where: Path | None, body, **fields) -> int:
+    """Run ``body()`` between ``log.start`` and ``log.exit``, for a script whose own ``main``
+    keeps no log: the exit code is ``body``'s, unchanged. A crash logs its traceback and elapsed
+    time, then re-raises, so the script fails exactly as it did before it had a log."""
+    log.start(script, where, **fields)
+    try:
+        code = body()
+    except SystemExit as exc:
+        log.exit(script, exc.code if isinstance(exc.code, int) else 2)
+        log.close()
+        raise
+    except BaseException:
+        import traceback
+        log(f"{script}: unexpected error\n" + traceback.format_exc().rstrip())
+        log.exit(script, "crash")
+        log.close()
+        raise
+    log.exit(script, code)
+    log.close()
+    return code
+
+
+def scrubbed(text: str, repo: Path | None = None) -> str:
+    """``text`` for a log, with the repo root shown as ``<repo>`` and the home folder as ``~``, so a
+    message that names a path the person passed (a usage error) never puts a login name in a log.
+    """
+    roots = []
+    if repo is not None:
+        roots.append((os.path.abspath(str(repo)), "<repo>"))
+    roots.append((os.path.abspath(str(Path.home())), "~"))
+    for root, label in roots:
+        for form in {root, root.replace("\\", "/")}:
+            if len(form) > 3:
+                text = re.sub(re.escape(form), label, text, flags=re.I if os.name == "nt" else 0)
+    return text
+
+
+def shown_argv(argv: list[str], repo: Path) -> str:
+    """A command for a log: an absolute path inside ``repo`` becomes repo-relative, and one outside
+    it becomes ``…/<name>``, so a log never holds a host path (``docs/check-cost.md``, Test plan)."""
+    shown = []
+    for arg in argv:
+        if os.path.isabs(arg):
+            try:
+                arg = Path(arg).resolve().relative_to(repo.resolve()).as_posix()
+            except (ValueError, OSError, RuntimeError):
+                arg = "…/" + Path(arg).name
+        shown.append(arg)
+    return " ".join(shown)
 
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

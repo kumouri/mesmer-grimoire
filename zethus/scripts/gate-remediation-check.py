@@ -29,6 +29,10 @@ It fails (exit 1) when:
 
 A ``DRAFT`` spec may carry ``PENDING`` rows: that is the question waiting for the person.
 ``MEMO`` specs build nothing and are skipped. Exit codes: 0 fine · 1 problems · 2 usage error.
+
+The run log is ``~/.copilot/zethus/logs/gate-remediation-check.log`` unless ``--log`` or
+``$ZETHUS_GATE_REMEDIATION_LOG`` names another (``off`` turns it off): the common start line, the
+spec count, how many had problems, and ``exit <code> in <seconds>s``.
 """
 from __future__ import annotations
 
@@ -39,7 +43,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gate_rulings as gr  # noqa: E402
-from _common import UsageError, cfg, docs_root, find_repo_root, load_config, rel  # noqa: E402
+from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, load_config,  # noqa: E402
+                     logged, rel, run_log_path, scrubbed)
+
+LOG_ENV = "ZETHUS_GATE_REMEDIATION_LOG"
+LOG_NAME = "gate-remediation-check.log"
 
 
 def gate_names(repo: Path, config: dict) -> set[str] | None:
@@ -119,7 +127,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("specs", nargs="*", help="spec files (default: every spec in spec.dir)")
     p.add_argument("--repo", help="repository root (default: nearest .git ancestor of cwd)")
     p.add_argument("--config", help="config file")
+    p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
+                                 f"~/.copilot/zethus/logs/{LOG_NAME})")
     args = p.parse_args(argv)
+    log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+    return logged("gate-remediation-check", log, Path(args.repo) if args.repo else None,
+                  lambda: _main(args, log), mode="given" if args.specs else "every-live-spec")
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)
@@ -132,7 +148,9 @@ def main(argv: list[str] | None = None) -> int:
             live = ("DRAFT", "SIGNED-OFF", "PARTIAL")   # a BUILT or MEMO spec has nothing left to decide
             files = [f for folder in folders if folder.is_dir() for f in sorted(folder.rglob("*.md"))
                      if gr.status_of(f.read_text(encoding="utf-8", errors="replace")).startswith(live)]
+        log(f"  inputs: {len(files)} spec(s)" + (", local docs folder read too" if where.local else ""))
         if not files:
+            log("  verdict: no specs found")
             print("gate-remediation-check: no specs found")
             return 0
         names = gate_names(repo, config)
@@ -149,8 +167,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  - {item}")
             else:
                 print(f"ok   {label}")
+        log(f"  verdict: {bad} of {len(files)} spec(s) with problems")
         return 1 if bad else 0
     except UsageError as exc:
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"gate-remediation-check: {exc}", file=sys.stderr)
         return 2
 

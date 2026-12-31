@@ -444,8 +444,8 @@ def run(args, log: RunLog) -> int:
         raise UsageError("--unset base and --base contradict each other")
     if args.unset and (args.update is not None if args.unset in ("update", "both") else False):
         raise UsageError("--unset update and --update contradict each other")
-    log(f"set-branch-base: start repo={repo} branch={pattern!r} base={args.base!r} "
-        f"update={args.update!r} unset={args.unset!r} dry-run={args.dry_run}")
+    log.start("set-branch-base", repo, pattern=repr(pattern), base=repr(args.base),
+              update=repr(args.update), unset=repr(args.unset), **{"dry-run": args.dry_run})
 
     config, path = load_config(repo, args.config) if not (
         args.config and args.create and not _abs(repo, args.config).is_file()) else ({}, None)
@@ -565,9 +565,10 @@ def main(argv: list[str] | None = None) -> int:
         code = 2
     except Exception:
         log("set-branch-base: unexpected error\n" + traceback.format_exc().rstrip())
+        log.exit("set-branch-base", "crash")
         log.close()
         raise
-    log(f"set-branch-base: exit {code}")
+    log.exit("set-branch-base", code)
     log.close()
     return code
 

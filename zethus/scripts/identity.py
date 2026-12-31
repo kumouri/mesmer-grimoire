@@ -82,11 +82,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", help="a config file to read first")
     args = p.parse_args(argv)
     log = RunLog(log_path(args.log))
+    given = sys.argv[1:] if argv is None else argv
+    log.start("identity.py", Path(args.repo) if args.repo else None,
+              flags=",".join(a for a in given if a.startswith("--")) or "-")
+    code = 2
+    try:
+        code = _main(args, log)
+        return code
+    finally:
+        log.exit("identity.py", code)
+        log.close()
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
-        given = sys.argv[1:] if argv is None else argv
-        log(f"identity.py: start flags={[a for a in given if a.startswith('--')]} "
-            "(values not logged)")
         if args.save:
             target = (user_home() / "config.json" if args.to == "user"
                       else repo / ".copilot" / "zethus.config.json")
@@ -111,8 +121,6 @@ def main(argv: list[str] | None = None) -> int:
         log(f"identity.py: usage error: {exc}")
         print(f"identity: {exc}", file=sys.stderr)
         return 2
-    finally:
-        log.close()
 
 
 if __name__ == "__main__":

@@ -32,7 +32,9 @@ not tried. Values are never logged, only whether they were present: the log is a
 must not become a second copy of personal data. The values go to the caller, which shows them to
 the person. The log is ``~/.copilot/zethus/logs/identity.log`` unless ``--log`` or
 ``$ZETHUS_IDENTITY_LOG`` names another; ``off`` turns it off. Each line is flushed as it is
-written, so it survives a crash, and each run's lines carry that run's id.
+written, so it survives a crash, and each run's lines carry that run's id. ``new-adr`` and
+``new-spec`` pass their own run log, so their resolution's lines go there, beside the write they
+were for (``docs/check-cost.md`` §3); ``identity.log`` keeps ``identity.py`` and the hook.
 
 Stdlib only. The one subprocess besides git is ``gh``, with a timeout, and only at step 3.
 """

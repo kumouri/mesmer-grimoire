@@ -131,8 +131,10 @@ that says it awaits answers but lists none is refused with a reason that says to
 ([addendum](#addendum-2026-12-03-a-stop-that-awaits-the-persons-answers)). The labels are read
 however they are dressed: indented, bulleted, quoted, or bold with the colon inside or outside.
 
-Every run logs one JSON line to `~/.copilot/zethus/logs/stop-guard.log`: the mode, the session id,
-the verdict, the rule that decided it (`stop:wall-word:sign-off`, `refuse:progress-point`,
+Every run logs one JSON line to `~/.copilot/zethus/logs/stop-guard.log`: `ts` to the
+millisecond, `run` (one id per invocation), `ms` (the handler's time; see
+[what each check costs](check-cost.md)), the mode, the session id, the verdict, the rule that
+decided it (`stop:wall-word:sign-off`, `refuse:progress-point`,
 `allow:refusal-cap (…)`, …) and the `Stopped at:`, `Next:` and `Why:` lines it read, each clipped to
 300 characters. `ZETHUS_STOP_GUARD_LOG` moves the log, and `off` turns it off. The log is on the
 person's own machine and holds the text of those three lines; a log that can't be written is skipped.

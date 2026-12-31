@@ -445,8 +445,10 @@ class Chain(unittest.TestCase):
         code, _ = self.check("--log", str(log))
         self.assertEqual(code, 0)
         text = log.read_text(encoding="utf-8")
-        for line in ("base-freshness: start mode=gate remote=origin fetch=True",
-                     "config: .copilot/zethus.config.json",
+        self.assertRegex(text, r"base-freshness: start mode=gate repo=\w{12} worktree=\w{12} "
+                               r"head=\w{12} branch=search/ranking session=\S+ remote=origin "
+                               r"fetch=True")
+        for line in ("config: .copilot/zethus.config.json",
                      "fetch origin: ok",
                      "default base develop",
                      "bases: 'search/*' matches 'search/ranking' -> 'epic/search'",
@@ -454,10 +456,10 @@ class Chain(unittest.TestCase):
                      "chosen: search/ranking -> epic/search because branchModel.bases['search/*']",
                      "retarget: origin/epic/search is live",
                      "verdict: FRESH (0 behind origin/epic/search, allowed 0)",
-                     "base-freshness: exit 0"):
+                     "base-freshness: exit 0 in "):
             self.assertIn(line, text, line)
-        self.assertRegex(text, r"^\d{4}-\d\d-\d\dT[\d:]+ \[\d{8}T\d{6}-\d+\] ", "stamped, with the "
-                         "run's id")
+        self.assertRegex(text, r"^\d{4}-\d\d-\d\dT[\d:]+\.\d{3} \[\d{8}T\d{6}\.\d{3}-\d+\] ",
+                         "stamped to the millisecond, with the run's id")
 
         self.set_config({"bases": ["develop"]})
         self.assertEqual(self.check("--log", str(log))[0], 2)

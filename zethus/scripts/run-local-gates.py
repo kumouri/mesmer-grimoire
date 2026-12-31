@@ -42,6 +42,12 @@ Rules it keeps, because each one is a way a local run lies:
   ``spec.dir``. A waiver found in a local spec is honoured and marked local, since no reviewer can
   open that spec, so the PR body states the ruling in full.
 
+**The run log.** ``~/.copilot/zethus/logs/run-local-gates.log`` unless ``--log`` or
+``$ZETHUS_RUN_LOCAL_GATES_LOG`` names another (``off`` turns it off): the common start line, the
+config source, the gate signature (:func:`gate_signature`, so a repeat on the same commit and gates
+can be counted), each gate's status, seconds, exit and command (a path outside the repo shown as
+``…/<name>``), the waivers applied, the verdict and ``exit <code> in <seconds>s``.
+
 Exit codes: 0 every gate ran and passed (or the ``--only`` selection did) · 1 a gate failed ·
 2 usage error or no gates found · 3 nothing failed but some gates did not run · 4 every failure
 is a gate the approved plan lets stay red, and everything else passed.
@@ -49,6 +55,7 @@ is a gate the approved plan lets stay red, and everything else passed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -61,10 +68,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import UsageError, cfg, docs_root, find_repo_root, git, load_config, rel  # noqa: E402
+from _common import (RunLog, UsageError, cfg, docs_root, find_repo_root, git, load_config,  # noqa: E402
+                     logged, rel, run_log_path, scrubbed, shown_argv)
 from _gate_rulings import active_rulings  # noqa: E402
 
 TAIL_LINES = 40
+LOG_ENV = "ZETHUS_RUN_LOCAL_GATES_LOG"
+LOG_NAME = "run-local-gates.log"
 
 
 @dataclass
@@ -78,6 +88,7 @@ class Gate:
     seconds: float | None = None
     note: str = ""
     output: str = field(default="", repr=False)
+    returncode: int | None = None      # the command's exit, for the run log; None if it never ran
 
     @property
     def display(self) -> str:
@@ -291,6 +302,7 @@ def run_gate(gate: Gate, repo: Path, timeout: float | None) -> None:
         gate.status, gate.note = "FAIL", f"could not start: {exc.strerror or exc}"
         return
     gate.seconds = time.monotonic() - start
+    gate.returncode = proc.returncode
     gate.output = proc.stdout or ""
     if gate.manual is not None:
         # A script can't judge prose: run it anyway, so the reader judges real output.
@@ -303,6 +315,22 @@ def run_gate(gate: Gate, repo: Path, timeout: float | None) -> None:
     else:
         gate.status = "FAIL"
         gate.note = f"exit {proc.returncode}" + (f", expected {gate.expect_exit}" if gate.expect_exit else "")
+
+
+def gate_signature(gates: list[Gate], timeout: float | None) -> str:
+    """A hash of the effective gate list: each gate's name, argv as configured, expected exit,
+    source and whether it is MANUAL, plus the timeout (``docs/check-cost.md`` §1). Two runs with
+    the same signature on the same commit ran the same gates."""
+    parts = [[g.name, g.argv, g.expect_exit, g.source, g.manual is not None] for g in gates]
+    text = json.dumps([parts, timeout], sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def log_gate(log, gate: Gate, repo: Path) -> None:
+    secs = f"{gate.seconds:.3f}s" if gate.seconds is not None else "-"
+    code = gate.returncode if gate.returncode is not None else "-"
+    log(f"  gate {gate.name}: {gate.status} in {secs} exit {code} `{shown_argv(gate.argv, repo)}`"
+        + (f" ({gate.note})" if gate.note else ""))
 
 
 def tree_state(repo: Path) -> str:
@@ -408,11 +436,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list", action="store_true", help="list the gates and exit")
     p.add_argument("--timeout", type=float, default=None, help="per-gate timeout in seconds")
     p.add_argument("-v", "--verbose", action="store_true", help="print every gate's full output")
+    p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
+                                 f"~/.copilot/zethus/logs/{LOG_NAME})")
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+    return logged("run-local-gates", log, Path(args.repo) if args.repo else None,
+                  lambda: _main(args, log), mode="list" if args.list else "run",
+                  only=",".join(args.only or []) or "-", timeout=args.timeout or "-")
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, config_path = load_config(repo, args.config)
@@ -422,7 +459,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             gates, evidence = discover(repo)
             source = "auto-discovered from " + (", ".join(evidence) or "nothing")
+        log(f"  config: {rel(config_path, repo) if config_path else 'none (repository evidence only)'}")
+        log(f"  gates from: {source}: {', '.join(g.name for g in gates) or 'none'}")
         if not gates:
+            log("  verdict: no gates found")
             print("run-local-gates: no gates found. Add gates.steps to .github/zethus.config.json, "
                   "or to an untracked .copilot/zethus.config.json (see zethus.config.example.json). "
                   "No gates is not a green run.")
@@ -433,13 +473,17 @@ def main(argv: list[str] | None = None) -> int:
             if unknown:
                 raise UsageError(f"unknown gate(s): {', '.join(unknown)}; have: {', '.join(sorted(names))}")
             gates = [g for g in gates if g.name in args.only]
+        log(f"  gates: signature {gate_signature(gates, args.timeout)} ({len(gates)} gate(s)"
+            + (", --only" if args.only else "") + ")")
         if args.list:
             for g in gates:
                 print(f"{g.name}\t{g.display}\t({g.source})")
             return 0
         for g in gates:
             run_gate(g, repo, args.timeout)
-        _record_capture_candidates(repo, gates)
+            log_gate(log, g, repo)
+        with log.step("capture candidate"):
+            _record_capture_candidates(repo, gates)
         where = docs_root(repo, args.config)
         spec_dir = cfg(config, "spec.dir", "docs/specs")
         rulings = active_rulings(repo, spec_dir, where.spec_dir(config) if where.local else None,
@@ -452,11 +496,17 @@ def main(argv: list[str] | None = None) -> int:
                        if w.local else w.spec)
                 g.note = (g.note + "; " if g.note else "") + f"red allowed by the plan ({why})"
         text, code = verdict(gates, selected=bool(args.only), waivers=waivers)
+        for g in gates:
+            if g.status == "FAIL" and g.name.lower() in waivers:
+                log(f"  waiver: {g.name} red allowed by {waivers[g.name.lower()].spec}"
+                    + (" (local spec)" if waivers[g.name.lower()].local else ""))
+        log(f"  verdict: {text.split(' — ')[0].split(':')[0]} (exit {code})")
         print(render(gates, tree_state(repo), source, args.verbose))
         print()
         print(text)
         return code
     except UsageError as exc:
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"run-local-gates: {exc}", file=sys.stderr)
         return 2
 

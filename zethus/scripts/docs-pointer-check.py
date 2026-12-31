@@ -38,6 +38,11 @@ whose doc did not, is listed as REVIEW. That is a prompt to re-read the doc, not
 so it never changes the exit code. If ``REF`` can't be resolved the section says so — "no answer",
 never a guess.
 
+**The run log.** ``~/.copilot/zethus/logs/docs-pointer-check.log`` unless ``--log`` or
+``$ZETHUS_DOCS_POINTER_LOG`` names another (``off`` turns it off): the common start line with the
+mode, the file and pointer counts, the verdict's counts and ``exit <code> in <seconds>s``. No
+finding's text, so no path outside the repo.
+
 Exit codes: 0 every pointer resolves (and no leak) · 1 at least one broken pointer or leak ·
 2 usage error (including a ``BASE`` with no merge-base, or a ``docs.localDir`` outside the repo).
 """
@@ -54,8 +59,12 @@ from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
-    DocsRoot, UsageError, cfg, docs_root, find_repo_root, git, ignored_paths, load_config, rel,
+    DocsRoot, RunLog, UsageError, cfg, docs_root, find_repo_root, git, ignored_paths, load_config,
+    logged, rel, run_log_path, scrubbed,
 )
+
+LOG_ENV = "ZETHUS_DOCS_POINTER_LOG"
+LOG_NAME = "docs-pointer-check.log"
 
 FENCE_RE = re.compile(r"^\s{0,3}(```|~~~)")
 INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
@@ -345,9 +354,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--local-leaks", metavar="BASE", help="fail if the branch's added lines, its "
                    "commit messages or --body-file name a local doc (docs.localDir)")
     p.add_argument("--body-file", metavar="PATH", help="with --local-leaks: also scan this PR body")
+    p.add_argument("--log", help=f"run log path, or 'off' (default: ${LOG_ENV}, else "
+                                 f"~/.copilot/zethus/logs/{LOG_NAME})")
     args = p.parse_args(argv)
     if args.body_file and not args.local_leaks:
         p.error("--body-file needs --local-leaks BASE")
+    log = RunLog(run_log_path(args.log, LOG_ENV, LOG_NAME))
+    mode = ",".join(m for m, on in (("paths", args.paths), ("code-spans", args.code_spans),
+                                    ("sync-base", args.sync_base), ("local-leaks", args.local_leaks),
+                                    ("body-file", args.body_file)) if on) or "default"
+    return logged("docs-pointer-check", log, Path(args.repo) if args.repo else None,
+                  lambda: _main(args, log), mode=mode)
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         config, _ = load_config(repo, args.config)
@@ -372,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
             checked += n
         ignored = ignored_findings(resolved, files, repo, where)
         findings.extend(ignored or [])
+        log(f"  inputs: {len(files)} Markdown file(s), {len(local)} local, {checked} pointer(s)")
         for f in findings:
             print(f"{f.file}:{f.line}: broken pointer -> {f.target} ({f.reason})")
         print(f"{len(files) + len(local)} Markdown file(s), {checked} pointer(s) checked, "
@@ -401,8 +422,10 @@ def main(argv: list[str] | None = None) -> int:
                 report = sync_report(config, changed)
                 print(f"docs sync ({how}, {len(changed)} changed path(s)) — report-only:")
                 print("\n".join(report) if report else "no mapped doc describes a changed path")
+        log(f"  verdict: {len(findings)} broken pointer(s), {len(leaks)} local leak(s)")
         return 1 if findings or leaks else 0
     except UsageError as exc:
+        log(f"  usage error: {scrubbed(str(exc), Path(args.repo) if args.repo else Path.cwd())}")
         print(f"docs-pointer-check: {exc}", file=sys.stderr)
         return 2
 

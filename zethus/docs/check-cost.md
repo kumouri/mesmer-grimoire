@@ -436,7 +436,7 @@ merge them in first (F25).
 
 | Phase | What | Behaviour change | Gated on | Verified by |
 |---|---|---|---|---|
-| 0 | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
+| 0, in review (PR #108) | Measurement before any fix. The tests stop writing the real logs (§3). `RunLog` gets milliseconds, identifiers and durations. Run logs are added to the four scripts that keep none (F7), and to `new-adr` and `new-spec`. Both hooks get `ts` to the millisecond, `ms` and `run`. A new report-only script, `check-cost.py`, reads every log and prints Table A ([How to re-measure](#how-to-re-measure)). The overhead benchmark and the session-id probe run, and their results go under *As built* | **None** beyond logs: no verdict, exit code or decision changes | Sign-off of this spec | Unit tests for each log line's shape; the guard test for F12; `check-cost.py` reproduces Table A's counts from a fixture log in today's format; the benchmark's number in *As built* |
 | 1 | `session-review`: refusal codes on stdout and stderr, the internal error's type and line, flag names in the hints, the fixed-vocabulary run log (question 4), and the guarantee doc's layers 4 and 6 rewritten to match its amendment. The reader supports the current transcript format, checked on a throwaway session's fixture, and the report states its unread share first (F26). Every fired pattern's definition is kept in an appendix the line limit never cuts (F27) | A refusal is seen where it was lost. Recent sessions are read, and an unread share is stated. No definition is dropped at the default limit. The exit codes are unchanged | Phase 0 pushed | The tests in [Test plan](#test-plan); a scan of 31 fixture sessions shows R1 on stdout and in the log |
 | 2 | `session-review`: the *Time by stage* section, stages inferred from the scripts run (question 3) | The report gains a section | Phase 1 pushed | Fixture sessions with known script calls and gaps give known minutes per stage; the vocabulary check passes |
 | 3 | `baseline-gates survey`: the cache (questions 1 and 2), `--fresh`, `--cache-clear`, the config switch, and the cached `None —` sentence in the spec skills and templates. The addendum to `run-once-per-phase.md` that records question 1 is written in this PR; this phase fills in where it is enforced | A repeated survey with the same key is reported as cached and not re-run | Phase 0 pushed (it needs the log's key fields) | The tests below; `check-cost.py` shows hits and misses |
@@ -458,7 +458,68 @@ arguments. *As built* records which of the two it is.
 
 ### As built
 
-Nothing built yet.
+**Phase 0** (measurement only; no verdict, exit code or decision changed):
+
+- **Tests stop writing the real logs.** `tests/__init__.py` points all 14 `ZETHUS_*_LOG`
+  variables at one temporary folder before any module loads. A test checks that list against
+  every such variable in the kit's source, and a guard test runs `new-adr` as a subprocess and
+  checks that its id reaches neither the real `identity.log` nor the real `new-adr.log` (F12).
+- **`RunLog`** (`_common.py`) stamps to the millisecond, and so does its run id. `start()` writes
+  the common start line: `repo` and `worktree` as 12-character hashes, `head`, `branch` and
+  `session`. These are read from the files under `.git`, with no git process. `exit()` writes
+  `exit <code> in <seconds>s`, and `step()` times a step. Every script that keeps a run log now
+  writes both lines, `docs-location`, `set-branch-base` and `identity.py` included, so "every
+  script's log" holds. `baseline-gates` no longer puts the repo folder's name on its start line.
+- **New logs:** `run-local-gates.log` has the config source, the gate signature, and each gate's
+  status, seconds, exit and command, with a path outside the repo shown as `…/<name>`. It also
+  has the waivers and the verdict. `docs-pointer-check.log`, `gate-remediation-check.log` and
+  `overseer-gate.log` hold the inputs as counts, the verdict, the exit and the duration.
+  `new-adr.log` and `new-spec.log` hold the identity step's milliseconds and source, the write,
+  the capture candidate and the local docs commit. `baseline-gates` surveys log the same gate
+  signature, so repeats can be counted on the commit and the gates.
+- **Both hooks:** `ts` to the millisecond, `run` on every row, and `ms` on `stop_guard`'s row and
+  on `approval_guard`'s decision row. The hooks still log the event before they decide.
+- **`check-cost.py`** prints Table A from the logs, in either format, with `--since`. It applies
+  the counting rules in [How to re-measure](#how-to-re-measure), step 1, and splits `new-adr` runs
+  into `--deciders` given and resolved. Its test builds a fixture in the format the logs had at
+  `641baec`, with Table A's counts, and checks every row against the table in this spec.
+  `--overhead` is the benchmark. It keeps its own `check-cost.log`, which it does not read.
+- **Usage errors in the new logs** go through `_common.scrubbed`, which shows the repo root as
+  `<repo>` and the home folder as `~`. A path the person passed can't put a login name in a log.
+
+**Departures from the design, each small.** The gate signature is on its own `gates: signature`
+line in the same run, not on the start line, because the gates are resolved after the log opens.
+A log line still holds a repo-relative path or a spec's name where it did before: those are inside
+the repo. The re-measure's per-ADR edit counts (step 3's list) are left to Phase 4, which the
+re-measure judges. Table B is left to Phases 1 and 2. Opening a log now makes its folder only when
+it is missing, because `mkdir` on every write cost about 0.3 ms on Windows.
+
+**Session-id probe, 2026-12-30.** Under the Copilot CLI 1.0.130 on Windows, a shell command the
+agent ran saw `COPILOT_AGENT_SESSION_ID`, and its value was the session's own id: the one
+`--resume` takes. So scripts log `session=` with its first 12 characters, the same length
+`approval_guard` logs. The probe recorded variable names only, never values. VS Code was not
+probed. Its sessions log `session=-` until someone checks it, and the `approval_guard` join
+stays the fallback there.
+
+**Overhead benchmark, 2026-12-30.** `check-cost.py --overhead`, 50 runs per arm with the two arms
+interleaved, Idle priority, 4 threads, Python 3.14 on Windows 10:
+
+| Run | Median ms, log off | Median ms, log on | Added |
+|---|---|---|---|
+| `RunLog` for one script run (open, start, 10 lines, exit), in-process | 0.035 | 1.573 | **+1.54** |
+| `approval_guard`'s two rows, in-process | 0.081 | 1.238 | **+1.16** |
+| `stop_guard`'s row, in-process | 0.018 | 0.503 | **+0.49** |
+| `approval_guard pre`, as a process | 211.5 | 231.9 | can't tell: 115 ms spread |
+| `stop_guard prompt`, as a process | 197.6 | 196.2 | can't tell: 45 ms spread |
+| One script (the spec checker), as a process | 315.5 | 297.9 | can't tell: 164 ms spread |
+
+The process-run script is the spec checker that reads a spec's remediation section. It runs on
+an empty repo, so the row is a process start plus its log. Every in-process cost is inside the
+2 ms budget. A process start varies by far more than 2 ms, so
+the three process rows can't show logging's share. What they do show is the hook spawn cost
+(F8): about 200 ms per hook run on this machine, which is about 0.4 s per tool call for
+`approval_guard`'s `pre` and `post`. Logging is not the cost there. Merging those hooks is still
+[out of scope](#out-of-scope).
 
 ## Pre-existing gate failures
 

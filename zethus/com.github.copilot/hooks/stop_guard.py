@@ -28,7 +28,8 @@ that says to list them. :func:`stop_rule` names which stop matched. The block's 
 however they are dressed (indented, bulleted, quoted, bold with the colon inside or outside).
 
 Every run appends one JSON line to ``~/.copilot/zethus/logs/stop-guard.log`` (``$ZETHUS_STOP_GUARD_LOG``
-moves it, ``off`` turns it off): mode, session, verdict, the rule that decided it, and the
+moves it, ``off`` turns it off): ``ts`` to the millisecond, ``run`` (one id per invocation),
+``ms`` (the handler's time), mode, session, verdict, the rule that decided it, and the
 ``Stopped at:`` / ``Next:`` / ``Why:`` lines it read, so a disputed refusal says why it fired.
 
 Modes (the one argument):
@@ -105,6 +106,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -766,29 +768,47 @@ def log_path() -> Path | None:
     return Path(value).expanduser() if value else Path.home() / ".copilot" / "zethus" / "logs" / "stop-guard.log"
 
 
-def write_log(mode: str, event: dict, reply: str, out: str, rule: str) -> None:
+def write_log(mode: str, event: dict, reply: str, out: str, rule: str,
+              started: tuple[str, float] | None = None) -> None:
     """Append one JSON line saying what this run decided, which rule decided it and the closing lines
-    it read. Never raises: a log that can't be written must not cost a turn."""
+    it read. Never raises: a log that can't be written must not cost a turn. ``ts`` is to the
+    millisecond; ``run`` is the invocation's id and ``ms`` the handler's time, from ``started``
+    (the run id and its ``perf_counter`` start), per docs/check-cost.md §3."""
     path = log_path()
     if path is None:
         return
+    run_id, t0 = started or (run_start()[0], time.perf_counter())
     clip = lambda s: s if len(s) <= LOG_CLIP else s[:LOG_CLIP] + "…"  # noqa: E731
     verdict = (("refuse" if out else "allow") if mode != "prompt" else ("remind" if out else "none"))
-    row = {"ts": datetime.now().isoformat(timespec="seconds"), "mode": mode,
+    row = {"ts": datetime.now().isoformat(timespec="milliseconds"), "run": run_id,
+           "ms": round((time.perf_counter() - t0) * 1000, 3), "mode": mode,
            "session": str(event.get("sessionId") or event.get("session_id") or ""),
            "verdict": verdict, "rule": rule,
            "stopped_at": clip(block_line(reply, STOPPED_RE, "stopped")),
            "next": clip(block_line(reply, NEXT_RE, "next")),
            "why": clip(block_line(reply, WHY_RE, "why"))}
+    line = json.dumps(row, ensure_ascii=False) + "\n"
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:                           # the folder is there on every run but the first
+            fh = open(path, "a", encoding="utf-8", newline="\n")
+        except FileNotFoundError:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fh = open(path, "a", encoding="utf-8", newline="\n")
+        with fh:
+            fh.write(line)
     except OSError:
         pass
 
 
+def run_start() -> tuple[str, float]:
+    """This invocation's id (its start to the millisecond, and the pid) and its clock."""
+    now = datetime.now()
+    return (f"{now.strftime('%Y%m%dT%H%M%S')}.{now.microsecond // 1000:03d}-{os.getpid()}",
+            time.perf_counter())
+
+
 def main(argv: list[str]) -> int:
+    started = run_start()
     mode, event, reply, out, rule = "stop", {}, "", "", ""
     try:
         mode = argv[1] if len(argv) > 1 else "stop"
@@ -799,7 +819,7 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # fail-open: the turn ends, the log says why
         out, rule = "", f"error:{type(exc).__name__}"
     try:
-        write_log(mode, event, reply, out, rule)
+        write_log(mode, event, reply, out, rule, started)
     except Exception:
         pass
     if out:

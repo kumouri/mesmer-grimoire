@@ -273,19 +273,28 @@ def main(argv: list[str] | None = None) -> int:
                                  "~/.copilot/zethus/logs/docs-location.log)")
     args = p.parse_args(argv)
     log = RunLog(run_log_path(args.log, LOG_ENV, "docs-location.log"))
+    mode = "commit" if args.commit is not None else "exclude" if args.exclude else "report"
+    log.start("docs-location", Path(args.repo) if args.repo else None, mode=mode)
+    code = 2
+    try:
+        code = _main(args, log)
+        return code
+    finally:
+        log.exit("docs-location", code)
+        log.close()
+
+
+def _main(args, log: RunLog) -> int:
     try:
         repo = Path(args.repo).resolve() if args.repo else find_repo_root()
         if not repo.is_dir():
             raise UsageError(f"no such directory: {args.repo}")
         if args.commit is not None:
-            log(f"docs-location: start (--commit), repo {repo.name}")
             print("\n".join(commit(repo, args.config, args.commit, log)))
             return 0
         if args.exclude:
-            log(f"docs-location: start (--exclude), repo {repo.name}")
             print("\n".join(exclude(repo, args.config, log)))
             return 0
-        log(f"docs-location: start (report only), repo {repo.name}")
         report = build(repo, args.config, log)
         print(json.dumps(asdict(report), indent=2) if args.json else render(report))
         if log.error:
@@ -296,8 +305,6 @@ def main(argv: list[str] | None = None) -> int:
         log(f"docs-location: usage error: {exc}")
         print(f"docs-location: {exc}", file=sys.stderr)
         return 2
-    finally:
-        log.close()
 
 
 if __name__ == "__main__":
